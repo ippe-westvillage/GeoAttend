@@ -5,6 +5,8 @@ import { useEffect, useState } from "react";
 import { PageHeader } from "./components/page-header";
 import { apiFetch, formatDateTime } from "@/lib/api";
 
+const ALERT_WINDOW_MINUTES = 60;
+
 interface DashboardTodayClass {
   course_id: number;
   course_name: string;
@@ -34,11 +36,51 @@ interface LocationCheck {
   retry_count: number;
 }
 
+interface CourseStatusLabel {
+  label: string;
+  badgeClassName?: string;
+}
+
+function parseTimeToMinutes(value: string): number | null {
+  const [hourRaw, minuteRaw] = value.split(":");
+  const hour = Number(hourRaw);
+  const minute = Number(minuteRaw);
+  if (!Number.isFinite(hour) || !Number.isFinite(minute)) {
+    return null;
+  }
+  return hour * 60 + minute;
+}
+
+function buildCourseStatus(course: DashboardTodayClass, nowMinutes: number): CourseStatusLabel {
+  const startMinutes = parseTimeToMinutes(course.start_time);
+  const endMinutes = parseTimeToMinutes(course.end_time);
+
+  if (startMinutes === null || endMinutes === null) {
+    return { label: "-" };
+  }
+  if (nowMinutes > endMinutes) {
+    return { label: "授業終了", badgeClassName: "absent" };
+  }
+  if (nowMinutes >= startMinutes) {
+    return { label: "授業中", badgeClassName: "present" };
+  }
+
+  const minutesUntilStart = startMinutes - nowMinutes;
+  if (minutesUntilStart <= ALERT_WINDOW_MINUTES) {
+    return { label: `授業開始${minutesUntilStart}分前`, badgeClassName: "warn" };
+  }
+  return { label: "授業開始前" };
+}
+
 export default function DashboardPage() {
   const [overview, setOverview] = useState<DashboardOverview | null>(null);
   const [locations, setLocations] = useState<LocationCheck[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [isReloading, setIsReloading] = useState(false);
+  const [nowMinutes, setNowMinutes] = useState(() => {
+    const now = new Date();
+    return now.getHours() * 60 + now.getMinutes();
+  });
 
   const load = async (showReloading = false) => {
     if (showReloading) setIsReloading(true);
@@ -60,6 +102,14 @@ export default function DashboardPage() {
 
   useEffect(() => {
     void load();
+  }, []);
+
+  useEffect(() => {
+    const timerId = window.setInterval(() => {
+      const now = new Date();
+      setNowMinutes(now.getHours() * 60 + now.getMinutes());
+    }, 30_000);
+    return () => window.clearInterval(timerId);
   }, []);
 
   return (
@@ -85,22 +135,29 @@ export default function DashboardPage() {
                   <th>Course</th>
                   <th>Time</th>
                   <th>Classroom</th>
+                  <th>Status</th>
                 </tr>
               </thead>
               <tbody>
-                {(overview?.today_classes || []).map((course) => (
-                  <tr key={course.course_id}>
-                    <td className="mono">{course.period}</td>
-                    <td>{course.course_name}</td>
-                    <td className="mono">
-                      {course.start_time} - {course.end_time}
-                    </td>
-                    <td>{course.classroom_name || "-"}</td>
-                  </tr>
-                ))}
+                {(overview?.today_classes || []).map((course) => {
+                  const status = buildCourseStatus(course, nowMinutes);
+                  return (
+                    <tr key={course.course_id}>
+                      <td className="mono">{course.period}</td>
+                      <td>{course.course_name}</td>
+                      <td className="mono">
+                        {course.start_time} - {course.end_time}
+                      </td>
+                      <td>{course.classroom_name || "-"}</td>
+                      <td>
+                        <span className={`badge ${status.badgeClassName || ""}`.trim()}>{status.label}</span>
+                      </td>
+                    </tr>
+                  );
+                })}
                 {!overview?.today_classes?.length ? (
                   <tr>
-                    <td colSpan={4}>該当授業なし</td>
+                    <td colSpan={5}>該当授業なし</td>
                   </tr>
                 ) : null}
               </tbody>

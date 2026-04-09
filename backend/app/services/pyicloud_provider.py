@@ -168,6 +168,13 @@ class PyiCloudProvider(LocationProvider):
 
         return devices[0]
 
+    def _device_location_payload(self, device):
+        # pyicloud versions differ: `location` can be a property or a method.
+        location_accessor = getattr(device, "location", None)
+        if callable(location_accessor):
+            return location_accessor()
+        return location_accessor
+
     def get_location(self) -> LocationFetchResult:
         state = self._ensure_authenticated()
         if not state["authenticated"]:
@@ -189,7 +196,7 @@ class PyiCloudProvider(LocationProvider):
             )
 
         try:
-            payload = device.location()
+            payload = self._device_location_payload(device)
             if not payload:
                 return LocationFetchResult(
                     status=LocationSourceStatus.PAYLOAD_MISSING,
