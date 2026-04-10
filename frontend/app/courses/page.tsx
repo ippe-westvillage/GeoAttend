@@ -11,11 +11,13 @@ const EMPTY_FORM = {
   semester: "spring" as Semester,
   weekday: 0,
   period: 1,
+  period_count: 1,
   building_name: "",
   room_name: "",
   latitude: 35.0722,
   longitude: 135.7587,
   is_all_ondemand: false,
+  is_auto_schedule_enabled: true,
   total_sessions: 15,
 };
 
@@ -71,6 +73,11 @@ function normalizeSyllabusOptions(options: SyllabusFilterOptions | null | undefi
       ? options.haitou_nenji_options
       : FALLBACK_SYLLABUS_OPTIONS.haitou_nenji_options,
   };
+}
+
+function periodRangeLabel(period: number, periodCount: number): string {
+  if (periodCount <= 1) return `${period}限`;
+  return `${period}-${period + periodCount - 1}限`;
 }
 
 export default function CoursesPage() {
@@ -214,6 +221,10 @@ export default function CoursesPage() {
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
+    if (Number(form.period) + Number(form.period_count) - 1 > 5) {
+      setError("開始時限と連続時限数の組み合わせが不正です（最大5限まで）");
+      return;
+    }
     if (form.building_name && !form.room_name) {
       setError("建物を選択した場合は教室も選択してください");
       return;
@@ -226,12 +237,14 @@ export default function CoursesPage() {
         semester: form.semester,
         weekday: Number(form.weekday),
         period: Number(form.period),
+        period_count: Number(form.period_count),
         classroom_id: null,
         building_name: form.building_name || null,
         room_name: form.room_name || null,
         latitude: form.building_name ? Number(form.latitude) : null,
         longitude: form.building_name ? Number(form.longitude) : null,
         is_all_ondemand: form.is_all_ondemand,
+        is_auto_schedule_enabled: form.is_auto_schedule_enabled,
         total_sessions: Number(form.total_sessions),
       };
 
@@ -261,11 +274,13 @@ export default function CoursesPage() {
       semester: course.semester,
       weekday: course.weekday,
       period: course.period,
+      period_count: course.period_count,
       building_name: course.classroom?.building_name || "",
       room_name: course.classroom?.room_name || "",
       latitude: Number(course.classroom?.latitude || 35.0722),
       longitude: Number(course.classroom?.longitude || 135.7587),
       is_all_ondemand: course.is_all_ondemand,
+      is_auto_schedule_enabled: course.is_auto_schedule_enabled,
       total_sessions: course.total_sessions,
     });
     setSyllabusMatches([]);
@@ -312,6 +327,7 @@ export default function CoursesPage() {
                   <th>Period</th>
                   <th>Classroom</th>
                   <th>All OD</th>
+                  <th>Auto</th>
                   <th>Ops</th>
                 </tr>
               </thead>
@@ -322,13 +338,14 @@ export default function CoursesPage() {
                     <td>{course.course_name}</td>
                     <td>{course.semester}</td>
                     <td>{weekdayLabel(course.weekday)}</td>
-                    <td className="mono">{course.period}</td>
+                    <td className="mono">{periodRangeLabel(course.period, course.period_count)}</td>
                     <td>
                       {course.classroom
                         ? `${course.classroom.building_name} ${course.classroom.room_name}`
                         : "-"}
                     </td>
                     <td>{course.is_all_ondemand ? "yes" : "no"}</td>
+                    <td>{course.is_auto_schedule_enabled ? "on" : "off"}</td>
                     <td>
                       <details className="row-actions">
                         <summary className="row-actions-dots" aria-label="操作メニュー">
@@ -348,7 +365,7 @@ export default function CoursesPage() {
                 ))}
                 {!courses.length ? (
                   <tr>
-                    <td colSpan={8}>授業が未登録です</td>
+                    <td colSpan={9}>授業が未登録です</td>
                   </tr>
                 ) : null}
               </tbody>
@@ -492,6 +509,16 @@ export default function CoursesPage() {
                   </option>
                 ))}
               </select>
+              <select
+                value={form.period_count}
+                onChange={(e) => setForm((prev) => ({ ...prev, period_count: Number(e.target.value) }))}
+              >
+                {[1, 2, 3, 4, 5].map((count) => (
+                  <option key={count} value={count} disabled={form.period + count - 1 > 5}>
+                    {count}コマ連続
+                  </option>
+                ))}
+              </select>
             </div>
 
             <select value={form.building_name} onChange={(e) => onBuildingChange(e.target.value)}>
@@ -544,6 +571,16 @@ export default function CoursesPage() {
                   onChange={(e) => setForm((prev) => ({ ...prev, is_all_ondemand: e.target.checked }))}
                 />
                 all ondemand
+              </label>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={form.is_auto_schedule_enabled}
+                  onChange={(e) =>
+                    setForm((prev) => ({ ...prev, is_auto_schedule_enabled: e.target.checked }))
+                  }
+                />
+                weekly auto schedule
               </label>
               <input
                 type="number"

@@ -17,8 +17,10 @@ class Course(TimestampMixin, Base):
     semester: Mapped[SemesterEnum] = mapped_column(Enum(SemesterEnum), nullable=False, index=True)
     weekday: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
     period: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
+    period_count: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
     classroom_id: Mapped[int | None] = mapped_column(ForeignKey("classrooms.id"), nullable=True)
     is_all_ondemand: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    is_auto_schedule_enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     total_sessions: Mapped[int] = mapped_column(Integer, default=15, nullable=False)
 
     classroom = relationship("Classroom", back_populates="courses")

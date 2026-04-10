@@ -8,9 +8,11 @@ import { apiFetch, formatDateTime } from "@/lib/api";
 const ALERT_WINDOW_MINUTES = 60;
 
 interface DashboardTodayClass {
+  session_id?: number | null;
   course_id: number;
   course_name: string;
   period: number;
+  period_end: number;
   start_time: string;
   end_time: string;
   classroom_name?: string | null;
@@ -70,6 +72,11 @@ function buildCourseStatus(course: DashboardTodayClass, nowMinutes: number): Cou
     return { label: `授業開始${minutesUntilStart}分前`, badgeClassName: "warn" };
   }
   return { label: "授業開始前" };
+}
+
+function formatPeriodLabel(course: DashboardTodayClass): string {
+  if (course.period_end <= course.period) return `${course.period}`;
+  return `${course.period}-${course.period_end}`;
 }
 
 export default function DashboardPage() {
@@ -142,8 +149,8 @@ export default function DashboardPage() {
                 {(overview?.today_classes || []).map((course) => {
                   const status = buildCourseStatus(course, nowMinutes);
                   return (
-                    <tr key={course.course_id}>
-                      <td className="mono">{course.period}</td>
+                    <tr key={`${course.course_id}-${course.session_id ?? "weekly"}-${course.period}-${course.period_end}`}>
+                      <td className="mono">{formatPeriodLabel(course)}</td>
                       <td>{course.course_name}</td>
                       <td className="mono">
                         {course.start_time} - {course.end_time}

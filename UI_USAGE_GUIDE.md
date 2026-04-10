@@ -83,12 +83,14 @@
 - `Semester`: `spring` / `fall`
 - `Weekday`: 曜日（Mon-Sat）
 - `Period`: 1-5限
+- `連続コマ数`: 1日あたりの連続時限数（例: 3限開始・2コマ連続で 3-4限）
 - `Classroom`: 教室紐付け
 - `all ondemand`: 授業全回オンデマンド
+- `weekly auto schedule`: 曜日ベースの自動回割当を有効化（特殊日程はOFF）
 - `total_sessions`: 全授業回数（通常 15）
 
 注意:
-- 同一 `semester + weekday + period` は重複登録不可
+- 同一 `semester + weekday` 内で時限範囲が重なる科目は登録不可
 
 ## 4.3 Classrooms（教室管理）
 

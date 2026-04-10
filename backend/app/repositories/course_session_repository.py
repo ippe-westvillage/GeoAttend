@@ -17,7 +17,9 @@ class CourseSessionRepository:
         session_date: date | None = None,
     ) -> list[CourseSession]:
         stmt = select(CourseSession).options(joinedload(CourseSession.course)).order_by(
-            CourseSession.session_date.nulls_last(), CourseSession.session_number
+            CourseSession.session_date.nulls_last(),
+            CourseSession.period_number.nulls_last(),
+            CourseSession.session_number,
         )
         conditions = []
         if course_id is not None:

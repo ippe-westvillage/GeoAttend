@@ -25,7 +25,12 @@ class CourseRepository:
         if weekday is not None:
             conditions.append(Course.weekday == weekday)
         if period is not None:
-            conditions.append(Course.period == period)
+            conditions.append(
+                and_(
+                    Course.period <= period,
+                    (Course.period + Course.period_count - 1) >= period,
+                )
+            )
         if conditions:
             stmt = stmt.where(and_(*conditions))
         return list(self.db.scalars(stmt).all())
@@ -78,12 +83,15 @@ class CourseRepository:
         semester: SemesterEnum,
         weekday: int,
         period: int,
+        period_count: int,
         excluding_id: int | None = None,
     ) -> Course | None:
+        period_end = period + period_count - 1
         stmt = select(Course).where(
             Course.semester == semester,
             Course.weekday == weekday,
-            Course.period == period,
+            Course.period <= period_end,
+            (Course.period + Course.period_count - 1) >= period,
         )
         if excluding_id is not None:
             stmt = stmt.where(Course.id != excluding_id)

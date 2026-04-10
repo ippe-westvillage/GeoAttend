@@ -49,6 +49,31 @@ class ScheduleResolverService:
             return override.applied_weekday
         return target_date.weekday()
 
+    @staticmethod
+    def _course_period_end(course: Course) -> int:
+        return course.period + course.period_count - 1
+
+    def _is_course_active_in_period(self, course: Course, period_number: int) -> bool:
+        return course.period <= period_number <= self._course_period_end(course)
+
+    def _is_course_active_in_any_period(self, course: Course, active_periods: list[int]) -> bool:
+        return any(self._is_course_active_in_period(course, period_number) for period_number in active_periods)
+
+    def _is_session_active_in_period(self, session: CourseSession, period_number: int) -> bool:
+        if session.period_number is not None:
+            return session.period_number == period_number
+        course = session.course
+        if course is None:
+            return False
+        return self._is_course_active_in_period(course, period_number)
+
+    def _session_sort_period(self, session: CourseSession) -> int:
+        if session.period_number is not None:
+            return session.period_number
+        if session.course is not None:
+            return session.course.period
+        return 999
+
     def _bind_or_create_session(self, course: Course, target_date: date) -> CourseSession | None:
         existing_by_date = self.course_session_repo.find_by_course_and_date(course.id, target_date)
         if existing_by_date:
@@ -77,6 +102,56 @@ class ScheduleResolverService:
             )
         )
 
+    def _select_dated_sessions_for_active_periods(
+        self,
+        dated_sessions: list[CourseSession],
+        active_periods: list[int],
+    ) -> list[CourseSession]:
+        sessions_by_course: dict[int, list[CourseSession]] = {}
+        for session in dated_sessions:
+            sessions_by_course.setdefault(session.course_id, []).append(session)
+
+        selected_by_id: dict[int, CourseSession] = {}
+        sorted_active_periods = sorted(set(active_periods))
+        for grouped in sessions_by_course.values():
+            grouped.sort(key=lambda item: item.session_number)
+            course = grouped[0].course
+            if course is None:
+                continue
+
+            explicit_period_sessions = [item for item in grouped if item.period_number is not None]
+            if explicit_period_sessions:
+                for session in explicit_period_sessions:
+                    if any(self._is_session_active_in_period(session, period) for period in sorted_active_periods):
+                        selected_by_id[session.id] = session
+                continue
+
+            if not self._is_course_active_in_any_period(course, sorted_active_periods):
+                continue
+
+            legacy_sessions = [item for item in grouped if item.period_number is None]
+            if len(legacy_sessions) == 1:
+                selected_by_id[legacy_sessions[0].id] = legacy_sessions[0]
+                continue
+
+            for active_period in sorted_active_periods:
+                if not self._is_course_active_in_period(course, active_period):
+                    continue
+                period_index = active_period - course.period
+                if 0 <= period_index < len(legacy_sessions):
+                    target = legacy_sessions[period_index]
+                    selected_by_id[target.id] = target
+
+        selected = list(selected_by_id.values())
+        selected.sort(
+            key=lambda item: (
+                self._session_sort_period(item),
+                item.session_number,
+                item.id,
+            )
+        )
+        return selected
+
     def resolve_target_sessions(self, now: datetime) -> list[CourseSession]:
         active_periods = self._active_period_numbers(now)
         if not active_periods:
@@ -89,11 +164,13 @@ class ScheduleResolverService:
             select(CourseSession)
             .join(CourseSession.course)
             .options(joinedload(CourseSession.course).joinedload(Course.classroom))
-            .where(CourseSession.session_date == target_date, Course.period.in_(active_periods))
+            .where(CourseSession.session_date == target_date)
         )
         dated_sessions = list(self.db.scalars(dated_stmt).all())
-        if dated_sessions:
-            return dated_sessions
+        dated_course_ids = {session.course_id for session in dated_sessions}
+        selected_dated_sessions = self._select_dated_sessions_for_active_periods(dated_sessions, active_periods)
+        if selected_dated_sessions:
+            return selected_dated_sessions
 
         if self.calendar_service.is_school_closed(target_date):
             return []
@@ -106,7 +183,13 @@ class ScheduleResolverService:
             weekday=applied_weekday,
         )
 
-        target_courses = [course for course in courses if course.period in active_periods]
+        target_courses = [
+            course
+            for course in courses
+            if course.id not in dated_course_ids
+            and course.is_auto_schedule_enabled
+            and self._is_course_active_in_any_period(course, active_periods)
+        ]
         resolved: list[CourseSession] = []
         for course in target_courses:
             session = self._bind_or_create_session(course, target_date)

@@ -4,9 +4,11 @@ from pydantic import BaseModel
 
 
 class DashboardTodayClass(BaseModel):
+    session_id: int | None = None
     course_id: int
     course_name: str
     period: int
+    period_end: int
     start_time: str
     end_time: str
     classroom_name: str | None

@@ -22,6 +22,7 @@ type SessionFormState = {
   course_id: string;
   session_number: number;
   session_date: string;
+  period_number: string;
   is_ondemand: boolean;
   is_intensive: boolean;
   intensive_group_code: string;
@@ -47,7 +48,8 @@ type CalendarDisplaySession = {
   source: "session" | "course";
   session_id: number | null;
   course_id: number;
-  period: number | null;
+  period_numbers: number[];
+  period_label: string;
   session_number: number | null;
   is_ondemand: boolean;
   is_intensive: boolean;
@@ -145,6 +147,25 @@ function semesterProjectionWindowForDate(date: Date): SemesterProjectionRange {
   };
 }
 
+function coursePeriodEnd(course: Course): number {
+  return course.period + course.period_count - 1;
+}
+
+function coursePeriodNumbers(course: Course): number[] {
+  const end = coursePeriodEnd(course);
+  const numbers: number[] = [];
+  for (let period = course.period; period <= end; period += 1) {
+    numbers.push(period);
+  }
+  return numbers;
+}
+
+function coursePeriodLabel(course: Course): string {
+  const end = coursePeriodEnd(course);
+  if (end <= course.period) return `${course.period}`;
+  return `${course.period}-${end}`;
+}
+
 function maxDateKey(a: string, b: string): string {
   return a > b ? a : b;
 }
@@ -154,6 +175,7 @@ function createSessionEmpty(sessionDate: string): SessionFormState {
     course_id: "",
     session_number: 1,
     session_date: sessionDate,
+    period_number: "",
     is_ondemand: false,
     is_intensive: false,
     intensive_group_code: "",
@@ -473,6 +495,7 @@ export default function CalendarPage() {
           ...form,
           course_id: Number(form.course_id),
           session_number: Number(form.session_number),
+          period_number: form.period_number ? Number(form.period_number) : null,
           intensive_group_code: form.intensive_group_code || null,
           status_note: form.status_note || null,
         }),
@@ -651,8 +674,8 @@ export default function CalendarPage() {
       list.sort((a, b) => {
         const courseA = coursesById.get(a.course_id);
         const courseB = coursesById.get(b.course_id);
-        const periodA = courseA?.period ?? 99;
-        const periodB = courseB?.period ?? 99;
+        const periodA = a.period_number ?? courseA?.period ?? 99;
+        const periodB = b.period_number ?? courseB?.period ?? 99;
         if (periodA !== periodB) return periodA - periodB;
         if (a.course_id !== b.course_id) return a.course_id - b.course_id;
         return a.session_number - b.session_number;
@@ -751,39 +774,40 @@ export default function CalendarPage() {
 
       const dateKeys = projectionDateKeysBySemester.get(course.semester) || [];
       for (const dateKey of dateKeys) {
-          const day = dateFromKey(dateKey);
-          const perDate = map.get(dateKey) || new Map<number, number>();
-          if (datedNumberByDate.has(dateKey)) {
-            perDate.set(course.id, datedNumberByDate.get(dateKey)!);
-            map.set(dateKey, perDate);
-            continue;
-          }
-
-          const hasOverride = overridesByDate.has(dateKey);
-          const closedReasons = projectionClosedDaysByDate.get(dateKey) || [];
-          const hasOutOfTerm = closedReasons.some((item) => item.reason_type === "out_of_term");
-          const isSchoolClosed = hasOutOfTerm || (closedReasons.length > 0 && !hasOverride);
-          if (isSchoolClosed) continue;
-
-          const appliedWeekday = overridesByDate.get(dateKey)?.applied_weekday ?? weekdayIndexMondayFirst(day);
-          const semester = semesterForDate(day);
-          if (course.semester !== semester) continue;
-          if (course.weekday !== appliedWeekday) continue;
-
-          let nextSessionNumber: number | null = null;
-          if (unassignedNumbers.length > 0) {
-            nextSessionNumber = unassignedNumbers.shift() ?? null;
-          } else {
-            const candidate = maxExistingNumber + 1;
-            if (candidate <= course.total_sessions) {
-              nextSessionNumber = candidate;
-              maxExistingNumber = candidate;
-            }
-          }
-
-          if (nextSessionNumber === null) continue;
-          perDate.set(course.id, nextSessionNumber);
+        if (!course.is_auto_schedule_enabled) continue;
+        const day = dateFromKey(dateKey);
+        const perDate = map.get(dateKey) || new Map<number, number>();
+        if (datedNumberByDate.has(dateKey)) {
+          perDate.set(course.id, datedNumberByDate.get(dateKey)!);
           map.set(dateKey, perDate);
+          continue;
+        }
+
+        const hasOverride = overridesByDate.has(dateKey);
+        const closedReasons = projectionClosedDaysByDate.get(dateKey) || [];
+        const hasOutOfTerm = closedReasons.some((item) => item.reason_type === "out_of_term");
+        const isSchoolClosed = hasOutOfTerm || (closedReasons.length > 0 && !hasOverride);
+        if (isSchoolClosed) continue;
+
+        const appliedWeekday = overridesByDate.get(dateKey)?.applied_weekday ?? weekdayIndexMondayFirst(day);
+        const semester = semesterForDate(day);
+        if (course.semester !== semester) continue;
+        if (course.weekday !== appliedWeekday) continue;
+
+        let nextSessionNumber: number | null = null;
+        if (unassignedNumbers.length > 0) {
+          nextSessionNumber = unassignedNumbers.shift() ?? null;
+        } else {
+          const candidate = maxExistingNumber + 1;
+          if (candidate <= course.total_sessions) {
+            nextSessionNumber = candidate;
+            maxExistingNumber = candidate;
+          }
+        }
+
+        if (nextSessionNumber === null) continue;
+        perDate.set(course.id, nextSessionNumber);
+        map.set(dateKey, perDate);
       }
     }
 
@@ -806,21 +830,44 @@ export default function CalendarPage() {
 
         const items: CalendarDisplaySession[] = [];
         const explicitCourseIds = new Set<number>();
-
+        const explicitSessionsByCourse = new Map<number, CourseSession[]>();
         for (const session of explicitSessions) {
-          explicitCourseIds.add(session.course_id);
-          const course = coursesById.get(session.course_id);
-          items.push({
-            key: `session-${session.id}`,
-            source: "session",
-            session_id: session.id,
-            course_id: session.course_id,
-            period: course?.period || null,
-            session_number: session.session_number,
-            is_ondemand: session.is_ondemand,
-            is_intensive: session.is_intensive,
-            intensive_group_code: session.intensive_group_code || null,
-            status_note: session.status_note || null,
+          const list = explicitSessionsByCourse.get(session.course_id) || [];
+          list.push(session);
+          explicitSessionsByCourse.set(session.course_id, list);
+        }
+
+        for (const [courseId, grouped] of explicitSessionsByCourse.entries()) {
+          explicitCourseIds.add(courseId);
+          grouped.sort((a, b) => a.session_number - b.session_number);
+          const course = coursesById.get(courseId);
+          const fallbackPeriods = course ? coursePeriodNumbers(course) : [];
+
+          grouped.forEach((session, index) => {
+            const periodNumbers = session.period_number
+              ? [session.period_number]
+              : grouped.length <= 1
+                ? fallbackPeriods
+                : [fallbackPeriods[index] || fallbackPeriods[0] || 0].filter((value) => value > 0);
+
+            items.push({
+              key: `session-${session.id}`,
+              source: "session",
+              session_id: session.id,
+              course_id: session.course_id,
+              period_numbers: periodNumbers,
+              period_label:
+                periodNumbers.length > 1
+                  ? `${periodNumbers[0]}-${periodNumbers[periodNumbers.length - 1]}`
+                  : periodNumbers[0]
+                    ? `${periodNumbers[0]}`
+                    : "-",
+              session_number: session.session_number,
+              is_ondemand: session.is_ondemand,
+              is_intensive: session.is_intensive,
+              intensive_group_code: session.intensive_group_code || null,
+              status_note: session.status_note || null,
+            });
           });
         }
 
@@ -836,6 +883,7 @@ export default function CalendarPage() {
             if (course.semester !== semester) continue;
             if (course.weekday !== appliedWeekday) continue;
             if (explicitCourseIds.has(course.id)) continue;
+            if (!course.is_auto_schedule_enabled) continue;
             const sessionNumber = projectedSessionNumbersByDateCourse.get(dateKey)?.get(course.id) ?? null;
             if (sessionNumber === null) continue;
 
@@ -844,7 +892,8 @@ export default function CalendarPage() {
               source: "course",
               session_id: null,
               course_id: course.id,
-              period: course.period,
+              period_numbers: coursePeriodNumbers(course),
+              period_label: coursePeriodLabel(course),
               session_number: sessionNumber,
               is_ondemand: course.is_all_ondemand,
               is_intensive: false,
@@ -855,8 +904,8 @@ export default function CalendarPage() {
         }
 
         items.sort((a, b) => {
-          const periodA = a.period ?? 99;
-          const periodB = b.period ?? 99;
+          const periodA = a.period_numbers[0] ?? 99;
+          const periodB = b.period_numbers[0] ?? 99;
           if (periodA !== periodB) return periodA - periodB;
           if (a.course_id !== b.course_id) return a.course_id - b.course_id;
           if (a.source !== b.source) return a.source === "session" ? -1 : 1;
@@ -938,6 +987,7 @@ export default function CalendarPage() {
         const date = dateFromKey(dateKey);
         const appliedWeekday = overridesByDate.get(dateKey)?.applied_weekday ?? weekdayIndexMondayFirst(date);
         if (appliedWeekday !== course.weekday) continue;
+        if (!course.is_auto_schedule_enabled) continue;
 
         if (course.is_all_ondemand) {
           ondemandCount += 1;
@@ -1061,7 +1111,7 @@ export default function CalendarPage() {
                   const isToday = dateKey === todayKey;
                   const isSelected = dateKey === selectedDate;
                   const periodRows = [1, 2, 3, 4, 5].map((period) => {
-                    const entries = daySessions.filter((session) => session.period === period);
+                    const entries = daySessions.filter((session) => session.period_numbers.includes(period));
                     if (!entries.length) {
                       return "";
                     }
@@ -1182,7 +1232,7 @@ export default function CalendarPage() {
                       <tr key={session.key}>
                         <td>{courseName(session.course_id)}</td>
                         <td className="mono">{session.session_number ?? "-"}</td>
-                        <td className="mono">{session.period || "-"}</td>
+                        <td className="mono">{session.period_label}</td>
                         <td>
                           {session.is_ondemand ? (session.source === "course" ? "ALL_OD " : "OD ") : ""}
                           {session.is_intensive ? `INT(${session.intensive_group_code || "-"})` : ""}
@@ -1237,6 +1287,22 @@ export default function CalendarPage() {
                   }))
                 }
               />
+              <select
+                value={calendarSessionForm.period_number}
+                onChange={(e) =>
+                  setCalendarSessionForm((prev) => ({
+                    ...prev,
+                    period_number: e.target.value,
+                  }))
+                }
+              >
+                <option value="">時限未指定</option>
+                {[1, 2, 3, 4, 5].map((period) => (
+                  <option key={`calendar-period-${period}`} value={period}>
+                    {period}限
+                  </option>
+                ))}
+              </select>
               <label>
                 <input
                   type="checkbox"
@@ -1596,6 +1662,17 @@ export default function CalendarPage() {
                   value={sessionForm.session_number}
                   onChange={(e) => setSessionForm((prev) => ({ ...prev, session_number: Number(e.target.value) }))}
                 />
+                <select
+                  value={sessionForm.period_number}
+                  onChange={(e) => setSessionForm((prev) => ({ ...prev, period_number: e.target.value }))}
+                >
+                  <option value="">時限未指定</option>
+                  {[1, 2, 3, 4, 5].map((period) => (
+                    <option key={`session-period-${period}`} value={period}>
+                      {period}限
+                    </option>
+                  ))}
+                </select>
                 <input
                   type="date"
                   value={sessionForm.session_date}
@@ -1640,6 +1717,7 @@ export default function CalendarPage() {
                       <th>ID</th>
                       <th>Course</th>
                       <th>No</th>
+                      <th>Period</th>
                       <th>Date</th>
                       <th>Flags</th>
                       <th>Note</th>
@@ -1652,6 +1730,7 @@ export default function CalendarPage() {
                         <td className="mono">{session.id}</td>
                         <td>{courseName(session.course_id)}</td>
                         <td className="mono">{session.session_number}</td>
+                        <td className="mono">{session.period_number ? `${session.period_number}` : "-"}</td>
                         <td className="mono">{session.session_date || "-"}</td>
                         <td>
                           {session.is_ondemand ? "OD " : ""}
@@ -1667,7 +1746,7 @@ export default function CalendarPage() {
                     ))}
                     {!sessions.length ? (
                       <tr>
-                        <td colSpan={7}>授業回が未登録です</td>
+                        <td colSpan={8}>授業回が未登録です</td>
                       </tr>
                     ) : null}
                   </tbody>

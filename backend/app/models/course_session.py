@@ -15,6 +15,7 @@ class CourseSession(TimestampMixin, Base):
     course_id: Mapped[int] = mapped_column(ForeignKey("courses.id", ondelete="CASCADE"), nullable=False, index=True)
     session_number: Mapped[int] = mapped_column(Integer, nullable=False)
     session_date: Mapped[date | None] = mapped_column(Date, nullable=True, index=True)
+    period_number: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
     is_ondemand: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     is_intensive: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     intensive_group_code: Mapped[str | None] = mapped_column(String(120), nullable=True)

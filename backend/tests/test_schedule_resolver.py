@@ -170,3 +170,167 @@ def test_schedule_resolver_skips_long_break_regular_courses(db_session):
     resolver = ScheduleResolverService(db_session)
     sessions = resolver.resolve_target_sessions(datetime(2026, 8, 12, 9, 20))
     assert sessions == []
+
+
+def test_schedule_resolver_reuses_same_session_for_multi_period_course(db_session):
+    classroom = Classroom(building_name="F", room_name="601", latitude=35.0, longitude=135.0)
+    db_session.add(classroom)
+    db_session.flush()
+
+    course = Course(
+        course_name="Data Science",
+        semester=SemesterEnum.SPRING,
+        weekday=0,  # Mon
+        period=3,
+        period_count=2,
+        classroom_id=classroom.id,
+        is_all_ondemand=False,
+        total_sessions=14,
+    )
+    db_session.add(course)
+    db_session.commit()
+
+    resolver = ScheduleResolverService(db_session)
+    first = resolver.resolve_target_sessions(datetime(2026, 4, 6, 13, 20))
+    second = resolver.resolve_target_sessions(datetime(2026, 4, 6, 15, 10))
+
+    assert len(first) == 1
+    assert len(second) == 1
+    assert first[0].id == second[0].id
+    assert first[0].session_number == 1
+
+
+def test_schedule_resolver_skips_weekly_auto_when_disabled(db_session):
+    classroom = Classroom(building_name="G", room_name="701", latitude=35.0, longitude=135.0)
+    db_session.add(classroom)
+    db_session.flush()
+
+    course = Course(
+        course_name="Saturday Intensive",
+        semester=SemesterEnum.SPRING,
+        weekday=0,  # Mon
+        period=1,
+        period_count=1,
+        classroom_id=classroom.id,
+        is_all_ondemand=False,
+        is_auto_schedule_enabled=False,
+        total_sessions=14,
+    )
+    db_session.add(course)
+    db_session.commit()
+
+    resolver = ScheduleResolverService(db_session)
+    sessions = resolver.resolve_target_sessions(datetime(2026, 4, 6, 9, 20))
+    assert sessions == []
+
+
+def test_schedule_resolver_maps_multiple_dated_sessions_by_period(db_session):
+    classroom = Classroom(building_name="H", room_name="801", latitude=35.0, longitude=135.0)
+    db_session.add(classroom)
+    db_session.flush()
+
+    course = Course(
+        course_name="Weekend Lab",
+        semester=SemesterEnum.SPRING,
+        weekday=5,  # Sat
+        period=1,
+        period_count=3,
+        classroom_id=classroom.id,
+        is_all_ondemand=False,
+        is_auto_schedule_enabled=False,
+        total_sessions=14,
+    )
+    db_session.add(course)
+    db_session.flush()
+
+    db_session.add_all(
+        [
+            CourseSession(
+                course_id=course.id,
+                session_number=1,
+                session_date=date(2026, 4, 11),
+                is_ondemand=False,
+                is_intensive=True,
+                intensive_group_code="sat-1",
+            ),
+            CourseSession(
+                course_id=course.id,
+                session_number=2,
+                session_date=date(2026, 4, 11),
+                is_ondemand=False,
+                is_intensive=True,
+                intensive_group_code="sat-2",
+            ),
+            CourseSession(
+                course_id=course.id,
+                session_number=3,
+                session_date=date(2026, 4, 11),
+                is_ondemand=False,
+                is_intensive=True,
+                intensive_group_code="sat-3",
+            ),
+        ]
+    )
+    db_session.commit()
+
+    resolver = ScheduleResolverService(db_session)
+    p1 = resolver.resolve_target_sessions(datetime(2026, 4, 11, 9, 10))
+    p2 = resolver.resolve_target_sessions(datetime(2026, 4, 11, 10, 50))
+    p3 = resolver.resolve_target_sessions(datetime(2026, 4, 11, 13, 20))
+
+    assert [item.session_number for item in p1] == [1]
+    assert [item.session_number for item in p2] == [2]
+    assert [item.session_number for item in p3] == [3]
+
+
+def test_schedule_resolver_uses_explicit_session_period_number(db_session):
+    classroom = Classroom(building_name="I", room_name="901", latitude=35.0, longitude=135.0)
+    db_session.add(classroom)
+    db_session.flush()
+
+    course = Course(
+        course_name="Applied Programming",
+        semester=SemesterEnum.SPRING,
+        weekday=5,  # Sat
+        period=1,
+        period_count=3,
+        classroom_id=classroom.id,
+        is_all_ondemand=False,
+        is_auto_schedule_enabled=False,
+        total_sessions=14,
+    )
+    db_session.add(course)
+    db_session.flush()
+
+    db_session.add_all(
+        [
+            CourseSession(
+                course_id=course.id,
+                session_number=1,
+                session_date=date(2026, 4, 25),
+                period_number=2,
+                is_ondemand=False,
+                is_intensive=True,
+                intensive_group_code="ap-1",
+            ),
+            CourseSession(
+                course_id=course.id,
+                session_number=2,
+                session_date=date(2026, 4, 25),
+                period_number=4,
+                is_ondemand=False,
+                is_intensive=True,
+                intensive_group_code="ap-2",
+            ),
+        ]
+    )
+    db_session.commit()
+
+    resolver = ScheduleResolverService(db_session)
+    p2 = resolver.resolve_target_sessions(datetime(2026, 4, 25, 10, 50))
+    p3 = resolver.resolve_target_sessions(datetime(2026, 4, 25, 13, 20))
+    p4 = resolver.resolve_target_sessions(datetime(2026, 4, 25, 15, 10))
+
+    assert [item.session_number for item in p2] == [1]
+    assert p3 == []
+    assert [item.session_number for item in p4] == [2]

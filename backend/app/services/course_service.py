@@ -24,11 +24,17 @@ class CourseService:
 
     def create(self, payload: CourseCreate):
         payload = self._resolve_classroom(payload)
-        conflict = self.repo.find_conflict(payload.semester, payload.weekday, payload.period)
+        self._validate_period_range(payload.period, payload.period_count)
+        conflict = self.repo.find_conflict(
+            payload.semester,
+            payload.weekday,
+            payload.period,
+            payload.period_count,
+        )
         if conflict:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
-                detail="Course conflict: same semester/weekday/period already exists",
+                detail="Course conflict: same semester/weekday has overlapping period range",
             )
         try:
             return self.repo.create(payload)
@@ -41,12 +47,20 @@ class CourseService:
         next_semester = payload.semester if payload.semester is not None else course.semester
         next_weekday = payload.weekday if payload.weekday is not None else course.weekday
         next_period = payload.period if payload.period is not None else course.period
+        next_period_count = payload.period_count if payload.period_count is not None else course.period_count
+        self._validate_period_range(next_period, next_period_count)
 
-        conflict = self.repo.find_conflict(next_semester, next_weekday, next_period, excluding_id=course.id)
+        conflict = self.repo.find_conflict(
+            next_semester,
+            next_weekday,
+            next_period,
+            next_period_count,
+            excluding_id=course.id,
+        )
         if conflict:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
-                detail="Course conflict: same semester/weekday/period already exists",
+                detail="Course conflict: same semester/weekday has overlapping period range",
             )
 
         return self.repo.update(course, payload)
@@ -104,3 +118,12 @@ class CourseService:
                 ClassroomUpdate(latitude=latitude, longitude=longitude),
             )
         return classroom.id
+
+    @staticmethod
+    def _validate_period_range(period: int, period_count: int) -> None:
+        period_end = period + period_count - 1
+        if period_end > 5:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="period + period_count - 1 must be <= 5",
+            )

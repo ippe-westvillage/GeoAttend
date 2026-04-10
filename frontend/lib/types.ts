@@ -63,8 +63,10 @@ export interface Course {
   semester: Semester;
   weekday: number;
   period: number;
+  period_count: number;
   classroom_id?: number | null;
   is_all_ondemand: boolean;
+  is_auto_schedule_enabled: boolean;
   total_sessions: number;
   classroom?: Classroom | null;
 }
@@ -74,6 +76,7 @@ export interface CourseSession {
   course_id: number;
   session_number: number;
   session_date?: string | null;
+  period_number?: number | null;
   is_ondemand: boolean;
   is_intensive: boolean;
   intensive_group_code?: string | null;
