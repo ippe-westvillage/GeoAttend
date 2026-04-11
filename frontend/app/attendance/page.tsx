@@ -5,7 +5,15 @@ import { useEffect, useMemo, useState } from "react";
 import { PageHeader } from "@/app/components/page-header";
 import { StatusChip } from "@/app/components/status-chip";
 import { apiFetch, formatDateTime } from "@/lib/api";
-import { AttendanceJudgement, AttendanceStatus } from "@/lib/types";
+import {
+  AttendanceJudgement,
+  AttendanceStatus,
+  CalendarClosedDay,
+  CalendarOverride,
+  Course,
+  CourseSession,
+} from "@/lib/types";
+import { WeekRange, buildWeekRange, buildWeeklySessionRows } from "@/lib/weekly-sessions";
 
 const FINAL_CANDIDATES: AttendanceStatus[] = [
   "present",
@@ -18,24 +26,82 @@ const FINAL_CANDIDATES: AttendanceStatus[] = [
   "all_ondemand",
 ];
 
+type AttendanceDisplayRow = {
+  key: string;
+  dateKey: string;
+  courseName: string;
+  sessionId: number | null;
+  sessionNumber: number | null;
+  periodLabel: string;
+  judgement: AttendanceJudgement | null;
+  reasonText: string;
+};
+
+function formatDateKey(dateKey: string): string {
+  const [year, month, day] = dateKey.split("-").map((value) => Number(value));
+  const date = new Date(year, month - 1, day);
+  return new Intl.DateTimeFormat("ja-JP", {
+    month: "2-digit",
+    day: "2-digit",
+    weekday: "short",
+  }).format(date);
+}
+
 export default function AttendancePage() {
   const [dateFilter, setDateFilter] = useState(new Date().toISOString().slice(0, 10));
-  const [judgements, setJudgements] = useState<AttendanceJudgement[]>([]);
-  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [rows, setRows] = useState<AttendanceDisplayRow[]>([]);
+  const [selectedRowKey, setSelectedRowKey] = useState<string | null>(null);
   const [finalStatus, setFinalStatus] = useState<AttendanceStatus>("manual_override_present");
   const [reason, setReason] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [isReloading, setIsReloading] = useState(false);
 
+  const weekRange: WeekRange = useMemo(() => buildWeekRange(dateFilter), [dateFilter]);
+
   const load = async (showReloading = false) => {
     if (showReloading) setIsReloading(true);
+    const targetWeek = buildWeekRange(dateFilter);
+
     try {
       setError(null);
-      const data = await apiFetch<AttendanceJudgement[]>(`attendance/judgements?target_date=${dateFilter}`);
-      setJudgements(data);
-      if (data.length && selectedId === null) {
-        setSelectedId(data[0].id);
+      const [judgementData, sessionData, courseData, overrideData, closedData] = await Promise.all([
+        apiFetch<AttendanceJudgement[]>("attendance/judgements"),
+        apiFetch<CourseSession[]>("calendar/sessions"),
+        apiFetch<Course[]>("courses"),
+        apiFetch<CalendarOverride[]>("calendar/overrides"),
+        apiFetch<CalendarClosedDay[]>(
+          `calendar/closed-days?start_date=${targetWeek.startKey}&end_date=${targetWeek.endKey}`,
+        ),
+      ]);
+
+      const judgementBySessionId = new Map<number, AttendanceJudgement>();
+      for (const judgement of judgementData) {
+        judgementBySessionId.set(judgement.course_session_id, judgement);
       }
+
+      const weekRows = buildWeeklySessionRows(targetWeek, courseData, sessionData, overrideData, closedData).map(
+        (row) => {
+          const judgement = row.sessionId !== null ? judgementBySessionId.get(row.sessionId) || null : null;
+          return {
+            key: row.key,
+            dateKey: row.dateKey,
+            courseName: row.courseName,
+            sessionId: row.sessionId,
+            sessionNumber: row.sessionNumber,
+            periodLabel: row.periodLabel,
+            judgement,
+            reasonText: judgement?.reason_text || "判定未定",
+          };
+        },
+      );
+
+      setRows(weekRows);
+      setSelectedRowKey((prev) => {
+        if (prev && weekRows.some((item) => item.key === prev)) {
+          return prev;
+        }
+        return weekRows[0]?.key || null;
+      });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load judgements");
     } finally {
@@ -47,10 +113,19 @@ export default function AttendancePage() {
     void load();
   }, [dateFilter]);
 
-  const selected = useMemo(
-    () => judgements.find((judgement) => judgement.id === selectedId) || null,
-    [judgements, selectedId],
+  const selectedRow = useMemo(
+    () => rows.find((row) => row.key === selectedRowKey) || null,
+    [rows, selectedRowKey],
   );
+  const selectedJudgement = selectedRow?.judgement || null;
+
+  useEffect(() => {
+    if (selectedJudgement?.final_status) {
+      setFinalStatus(selectedJudgement.final_status);
+      return;
+    }
+    setFinalStatus("manual_override_present");
+  }, [selectedJudgement?.id, selectedJudgement?.final_status]);
 
   const runCheck = async () => {
     try {
@@ -63,10 +138,10 @@ export default function AttendancePage() {
   };
 
   const finalize = async () => {
-    if (!selected) return;
+    if (!selectedJudgement) return;
     try {
       setError(null);
-      await apiFetch(`attendance/judgements/${selected.id}/finalize`, {
+      await apiFetch(`attendance/judgements/${selectedJudgement.id}/finalize`, {
         method: "POST",
         body: JSON.stringify({
           final_status: finalStatus,
@@ -82,12 +157,12 @@ export default function AttendancePage() {
 
   return (
     <>
-      <PageHeader title="Attendance Confirmation" />
+      <PageHeader title="Attendance Confirmation" onReload={() => void load(true)} isReloading={isReloading} />
       <div className="toolbar">
         <input type="date" value={dateFilter} onChange={(e) => setDateFilter(e.target.value)} />
-        <button onClick={() => void load(true)} disabled={isReloading}>
-          {isReloading ? "再読込中..." : "再読込"}
-        </button>
+        <span className="timestamp">
+          表示週: {weekRange.startKey} - {weekRange.endKey}
+        </span>
         <button className="primary" onClick={() => void runCheck()}>
           いますぐチェック
         </button>
@@ -101,8 +176,11 @@ export default function AttendancePage() {
             <table>
               <thead>
                 <tr>
-                  <th>ID</th>
+                  <th>Date</th>
+                  <th>Course</th>
                   <th>Session</th>
+                  <th>No</th>
+                  <th>Period</th>
                   <th>Auto</th>
                   <th>Final</th>
                   <th>Nearest(m)</th>
@@ -110,31 +188,43 @@ export default function AttendancePage() {
                 </tr>
               </thead>
               <tbody>
-                {judgements.map((judgement) => (
+                {rows.map((row) => (
                   <tr
-                    key={judgement.id}
-                    onClick={() => setSelectedId(judgement.id)}
-                    style={{ background: selectedId === judgement.id ? "#f9efe7" : undefined, cursor: "pointer" }}
+                    key={row.key}
+                    className="clickable-row"
+                    onClick={() => setSelectedRowKey(row.key)}
+                    style={{ background: selectedRowKey === row.key ? "#f9efe7" : undefined }}
                   >
-                    <td className="mono">{judgement.id}</td>
-                    <td className="mono">{judgement.course_session_id}</td>
+                    <td className="mono">{formatDateKey(row.dateKey)}</td>
+                    <td>{row.courseName}</td>
+                    <td className="mono">{row.sessionId ?? "-"}</td>
+                    <td className="mono">{row.sessionNumber ?? "-"}</td>
+                    <td className="mono">{row.periodLabel}</td>
                     <td>
-                      <StatusChip status={judgement.auto_status} />
+                      {row.judgement ? (
+                        <StatusChip status={row.judgement.auto_status} />
+                      ) : (
+                        <span className="timestamp">判定未定</span>
+                      )}
                     </td>
                     <td>
-                      <StatusChip status={judgement.final_status} />
+                      {row.judgement?.final_status ? (
+                        <StatusChip status={row.judgement.final_status} />
+                      ) : (
+                        <span className="timestamp">判定未定</span>
+                      )}
                     </td>
                     <td className="mono">
-                      {judgement.nearest_distance_m !== null && judgement.nearest_distance_m !== undefined
-                        ? judgement.nearest_distance_m.toFixed(2)
+                      {row.judgement?.nearest_distance_m !== null && row.judgement?.nearest_distance_m !== undefined
+                        ? row.judgement.nearest_distance_m.toFixed(2)
                         : "-"}
                     </td>
-                    <td>{judgement.reason_text}</td>
+                    <td>{row.reasonText}</td>
                   </tr>
                 ))}
-                {!judgements.length ? (
+                {!rows.length ? (
                   <tr>
-                    <td colSpan={6}>対象日の判定データなし</td>
+                    <td colSpan={9}>対象週の判定データなし</td>
                   </tr>
                 ) : null}
               </tbody>
@@ -144,8 +234,36 @@ export default function AttendancePage() {
 
         <div className="panel">
           <h2 className="panel-title">Detail</h2>
-          {!selected ? (
+          {!selectedRow ? (
             <div>判定行を選択してください</div>
+          ) : !selectedJudgement ? (
+            <>
+              <div className="table-wrap">
+                <table>
+                  <tbody>
+                    <tr>
+                      <th>Date</th>
+                      <td className="mono">{selectedRow.dateKey}</td>
+                    </tr>
+                    <tr>
+                      <th>Course</th>
+                      <td>{selectedRow.courseName}</td>
+                    </tr>
+                    <tr>
+                      <th>Session</th>
+                      <td className="mono">{selectedRow.sessionId ?? "-"}</td>
+                    </tr>
+                    <tr>
+                      <th>Status</th>
+                      <td>判定未定</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+              <div className="timestamp" style={{ marginTop: 10 }}>
+                この授業回の出席判定はまだ作成されていません。
+              </div>
+            </>
           ) : (
             <>
               <div className="table-wrap">
@@ -153,27 +271,35 @@ export default function AttendancePage() {
                   <tbody>
                     <tr>
                       <th>Judgement ID</th>
-                      <td className="mono">{selected.id}</td>
+                      <td className="mono">{selectedJudgement.id}</td>
+                    </tr>
+                    <tr>
+                      <th>Course</th>
+                      <td>{selectedRow.courseName}</td>
                     </tr>
                     <tr>
                       <th>Auto</th>
                       <td>
-                        <StatusChip status={selected.auto_status} />
+                        <StatusChip status={selectedJudgement.auto_status} />
                       </td>
                     </tr>
                     <tr>
                       <th>Final</th>
                       <td>
-                        <StatusChip status={selected.final_status} />
+                        {selectedJudgement.final_status ? (
+                          <StatusChip status={selectedJudgement.final_status} />
+                        ) : (
+                          <span className="timestamp">判定未定</span>
+                        )}
                       </td>
                     </tr>
                     <tr>
                       <th>Decided</th>
-                      <td className="mono">{formatDateTime(selected.decided_at)}</td>
+                      <td className="mono">{formatDateTime(selectedJudgement.decided_at)}</td>
                     </tr>
                     <tr>
                       <th>By</th>
-                      <td>{selected.decided_by || "-"}</td>
+                      <td>{selectedJudgement.decided_by || "-"}</td>
                     </tr>
                   </tbody>
                 </table>
@@ -213,7 +339,7 @@ export default function AttendancePage() {
                     </tr>
                   </thead>
                   <tbody>
-                    {(selected.check_points || []).map((point) => (
+                    {(selectedJudgement.check_points || []).map((point) => (
                       <tr key={point.id}>
                         <td className="mono">{point.id}</td>
                         <td>{point.point_status}</td>
@@ -226,7 +352,7 @@ export default function AttendancePage() {
                         <td className="mono">{formatDateTime(point.created_at)}</td>
                       </tr>
                     ))}
-                    {!selected.check_points?.length ? (
+                    {!selectedJudgement.check_points?.length ? (
                       <tr>
                         <td colSpan={5}>チェックポイントなし</td>
                       </tr>

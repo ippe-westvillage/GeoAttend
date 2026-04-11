@@ -104,10 +104,39 @@ a {
   align-items: baseline;
 }
 
+.main-header-left {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
 .page-title {
   font-size: 1.2rem;
   letter-spacing: 0.01em;
   margin: 0;
+}
+
+.page-title-btn {
+  border: none;
+  padding: 0;
+  margin: 0;
+  background: transparent;
+  color: inherit;
+  font-size: 1.2rem;
+  letter-spacing: 0.01em;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.page-title-btn:hover:not(:disabled) {
+  background: transparent;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.page-title-btn:active:not(:disabled) {
+  transform: none;
+  background: transparent;
 }
 
 .timestamp {
@@ -408,6 +437,19 @@ details.row-actions[open] summary {
 button.warn {
   border-color: var(--accent-2);
   color: var(--accent-2);
+}
+
+.clickable-row {
+  cursor: pointer;
+}
+
+.clickable-row:hover {
+  background: #f6f1ea;
+}
+
+.syllabus-link {
+  color: #0a58ca;
+  text-decoration: underline;
 }
 
 .table-wrap {

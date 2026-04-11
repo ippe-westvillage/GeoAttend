@@ -6,7 +6,14 @@ import { CurrentLocationMap } from "@/app/components/current-location-map";
 import { PageHeader } from "@/app/components/page-header";
 import { StatusChip } from "@/app/components/status-chip";
 import { apiFetch, formatDateTime } from "@/lib/api";
-import { AttendanceJudgement } from "@/lib/types";
+import {
+  AttendanceJudgement,
+  CalendarClosedDay,
+  CalendarOverride,
+  Course,
+  CourseSession,
+} from "@/lib/types";
+import { WeekRange, buildWeekRange, buildWeeklySessionRows } from "@/lib/weekly-sessions";
 
 interface MapData {
   course_session_id: number;
@@ -35,6 +42,16 @@ interface MapData {
 
 type MapsTab = "session-map" | "current-location";
 
+type SessionMapRow = {
+  key: string;
+  dateKey: string;
+  courseName: string;
+  sessionId: number | null;
+  sessionNumber: number | null;
+  periodLabel: string;
+  judgement: AttendanceJudgement | null;
+};
+
 interface CurrentLocationSnapshot {
   latitude: number;
   longitude: number;
@@ -55,11 +72,21 @@ function geolocationErrorMessage(error: GeolocationPositionError): string {
   return "位置情報の取得に失敗しました。";
 }
 
+function formatDateKey(dateKey: string): string {
+  const [year, month, day] = dateKey.split("-").map((value) => Number(value));
+  const date = new Date(year, month - 1, day);
+  return new Intl.DateTimeFormat("ja-JP", {
+    month: "2-digit",
+    day: "2-digit",
+    weekday: "short",
+  }).format(date);
+}
+
 export default function MapsPage() {
   const [activeTab, setActiveTab] = useState<MapsTab>("session-map");
   const [dateFilter, setDateFilter] = useState(new Date().toISOString().slice(0, 10));
-  const [judgements, setJudgements] = useState<AttendanceJudgement[]>([]);
-  const [selectedSessionId, setSelectedSessionId] = useState<number | null>(null);
+  const [rows, setRows] = useState<SessionMapRow[]>([]);
+  const [selectedRowKey, setSelectedRowKey] = useState<string | null>(null);
   const [mapData, setMapData] = useState<MapData | null>(null);
   const [sessionMapError, setSessionMapError] = useState<string | null>(null);
   const [currentLocation, setCurrentLocation] = useState<CurrentLocationSnapshot | null>(null);
@@ -67,17 +94,50 @@ export default function MapsPage() {
   const [isLocating, setIsLocating] = useState(false);
   const [isReloading, setIsReloading] = useState(false);
 
-  const loadJudgements = async (showReloading = false) => {
+  const weekRange: WeekRange = useMemo(() => buildWeekRange(dateFilter), [dateFilter]);
+
+  const loadSessionRows = async (showReloading = false) => {
     if (showReloading) setIsReloading(true);
+    const targetWeek = buildWeekRange(dateFilter);
+
     try {
       setSessionMapError(null);
-      const data = await apiFetch<AttendanceJudgement[]>(`attendance/judgements?target_date=${dateFilter}`);
-      setJudgements(data);
-      if (!selectedSessionId && data.length) {
-        setSelectedSessionId(data[0].course_session_id);
+      const [judgementData, sessionData, courseData, overrideData, closedData] = await Promise.all([
+        apiFetch<AttendanceJudgement[]>("attendance/judgements"),
+        apiFetch<CourseSession[]>("calendar/sessions"),
+        apiFetch<Course[]>("courses"),
+        apiFetch<CalendarOverride[]>("calendar/overrides"),
+        apiFetch<CalendarClosedDay[]>(
+          `calendar/closed-days?start_date=${targetWeek.startKey}&end_date=${targetWeek.endKey}`,
+        ),
+      ]);
+
+      const judgementBySessionId = new Map<number, AttendanceJudgement>();
+      for (const judgement of judgementData) {
+        judgementBySessionId.set(judgement.course_session_id, judgement);
       }
+
+      const weekRows = buildWeeklySessionRows(targetWeek, courseData, sessionData, overrideData, closedData).map(
+        (row) => ({
+          key: row.key,
+          dateKey: row.dateKey,
+          courseName: row.courseName,
+          sessionId: row.sessionId,
+          sessionNumber: row.sessionNumber,
+          periodLabel: row.periodLabel,
+          judgement: row.sessionId !== null ? judgementBySessionId.get(row.sessionId) || null : null,
+        }),
+      );
+
+      setRows(weekRows);
+      setSelectedRowKey((prev) => {
+        if (prev && weekRows.some((row) => row.key === prev)) {
+          return prev;
+        }
+        return weekRows[0]?.key || null;
+      });
     } catch (err) {
-      setSessionMapError(err instanceof Error ? err.message : "Failed to load map judgements");
+      setSessionMapError(err instanceof Error ? err.message : "Failed to load map sessions");
     } finally {
       if (showReloading) setIsReloading(false);
     }
@@ -90,6 +150,7 @@ export default function MapsPage() {
       setMapData(data);
     } catch (err) {
       setSessionMapError(err instanceof Error ? err.message : "Failed to load map data");
+      setMapData(null);
     }
   };
 
@@ -125,23 +186,31 @@ export default function MapsPage() {
   };
 
   useEffect(() => {
-    void loadJudgements();
+    void loadSessionRows();
   }, [dateFilter]);
 
+  const selectedRow = useMemo(
+    () => rows.find((row) => row.key === selectedRowKey) || null,
+    [rows, selectedRowKey],
+  );
+
   useEffect(() => {
-    if (selectedSessionId) {
-      void loadMapData(selectedSessionId);
+    if (activeTab !== "session-map") return;
+    if (selectedRow?.sessionId !== null && selectedRow?.sessionId !== undefined) {
+      void loadMapData(selectedRow.sessionId);
+      return;
     }
-  }, [selectedSessionId]);
+    setMapData(null);
+  }, [activeTab, selectedRow?.sessionId]);
 
   const iframeSrc = useMemo(() => {
-    if (!selectedSessionId) return "";
-    return `/api/maps/course-sessions/${selectedSessionId}/folium`;
-  }, [selectedSessionId]);
+    if (selectedRow?.sessionId === null || selectedRow?.sessionId === undefined) return "";
+    return `/api/maps/course-sessions/${selectedRow.sessionId}/folium`;
+  }, [selectedRow?.sessionId]);
 
   return (
     <>
-      <PageHeader title="Map Visualization" />
+      <PageHeader title="Map Visualization" onReload={() => void loadSessionRows(true)} isReloading={isReloading} />
       <div className="tab-row" role="tablist" aria-label="map tabs" style={{ marginBottom: 10 }}>
         <button
           className={`tab-btn ${activeTab === "session-map" ? "active" : ""}`.trim()}
@@ -170,49 +239,62 @@ export default function MapsPage() {
         <>
           <div className="toolbar">
             <input type="date" value={dateFilter} onChange={(e) => setDateFilter(e.target.value)} />
-            <button onClick={() => void loadJudgements(true)} disabled={isReloading}>
-              {isReloading ? "再読込中..." : "再読込"}
-            </button>
+            <span className="timestamp">
+              表示週: {weekRange.startKey} - {weekRange.endKey}
+            </span>
           </div>
           {sessionMapError ? <div className="error">{sessionMapError}</div> : null}
 
           <section className="split">
             <div className="panel">
               <h2 className="panel-title">Sessions</h2>
-              <div className="table-wrap" style={{ maxHeight: 260 }}>
+              <div className="table-wrap" style={{ maxHeight: 300 }}>
                 <table>
                   <thead>
                     <tr>
+                      <th>Date</th>
+                      <th>Course</th>
                       <th>Session</th>
+                      <th>No</th>
+                      <th>Period</th>
                       <th>Auto</th>
                       <th>Final</th>
                       <th>Reason</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {judgements.map((judgement) => (
+                    {rows.map((row) => (
                       <tr
-                        key={judgement.id}
-                        onClick={() => setSelectedSessionId(judgement.course_session_id)}
-                        style={{
-                          cursor: "pointer",
-                          background:
-                            selectedSessionId === judgement.course_session_id ? "#f9efe7" : undefined,
-                        }}
+                        key={row.key}
+                        className="clickable-row"
+                        onClick={() => setSelectedRowKey(row.key)}
+                        style={{ background: selectedRowKey === row.key ? "#f9efe7" : undefined }}
                       >
-                        <td className="mono">{judgement.course_session_id}</td>
+                        <td className="mono">{formatDateKey(row.dateKey)}</td>
+                        <td>{row.courseName}</td>
+                        <td className="mono">{row.sessionId ?? "-"}</td>
+                        <td className="mono">{row.sessionNumber ?? "-"}</td>
+                        <td className="mono">{row.periodLabel}</td>
                         <td>
-                          <StatusChip status={judgement.auto_status} />
+                          {row.judgement ? (
+                            <StatusChip status={row.judgement.auto_status} />
+                          ) : (
+                            <span className="timestamp">判定未定</span>
+                          )}
                         </td>
                         <td>
-                          <StatusChip status={judgement.final_status} />
+                          {row.judgement?.final_status ? (
+                            <StatusChip status={row.judgement.final_status} />
+                          ) : (
+                            <span className="timestamp">判定未定</span>
+                          )}
                         </td>
-                        <td>{judgement.reason_text}</td>
+                        <td>{row.judgement?.reason_text || "判定未定"}</td>
                       </tr>
                     ))}
-                    {!judgements.length ? (
+                    {!rows.length ? (
                       <tr>
-                        <td colSpan={4}>地図表示可能な授業回がありません</td>
+                        <td colSpan={8}>地図表示可能な授業回がありません</td>
                       </tr>
                     ) : null}
                   </tbody>
@@ -257,14 +339,14 @@ export default function MapsPage() {
 
             <div className="panel">
               <h2 className="panel-title">Folium Map</h2>
-              {selectedSessionId ? (
+              {selectedRow?.sessionId ? (
                 <iframe
                   title="session-map"
                   src={iframeSrc}
                   style={{ width: "100%", height: 540, border: "1px solid #1f1b19" }}
                 />
               ) : (
-                <div>授業回を選択してください</div>
+                <div>この行は判定未定のため、地図表示対象のセッションIDがありません。</div>
               )}
             </div>
           </section>

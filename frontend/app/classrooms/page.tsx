@@ -95,12 +95,7 @@ export default function ClassroomsPage() {
 
   return (
     <>
-      <PageHeader title="Classroom Management" />
-      <div className="toolbar">
-        <button onClick={() => void load(true, true)} disabled={isReloading}>
-          {isReloading ? "再読込中..." : "再読込"}
-        </button>
-      </div>
+      <PageHeader title="Classroom Management" onReload={() => void load(true, true)} isReloading={isReloading} />
 
       {error ? <div className="error">{error}</div> : null}
 
@@ -114,30 +109,27 @@ export default function ClassroomsPage() {
                   <th>Building</th>
                   <th>Latitude</th>
                   <th>Longitude</th>
-                  <th>Ops</th>
                 </tr>
               </thead>
               <tbody>
                 {(catalog?.buildings || []).map((building) => (
                   <tr
                     key={building.building_name}
+                    className="clickable-row"
+                    onClick={() => selectBuilding(building.building_name)}
                     style={{
+                      cursor: "pointer",
                       background: selectedBuildingName === building.building_name ? "#f9efe7" : undefined,
                     }}
                   >
                     <td>{building.building_name}</td>
                     <td className="mono">{Number(building.latitude).toFixed(6)}</td>
                     <td className="mono">{Number(building.longitude).toFixed(6)}</td>
-                    <td>
-                      <button type="button" onClick={() => selectBuilding(building.building_name)}>
-                        表示
-                      </button>
-                    </td>
                   </tr>
                 ))}
                 {!catalog?.buildings?.length ? (
                   <tr>
-                    <td colSpan={4}>建物データがありません</td>
+                    <td colSpan={3}>建物データがありません</td>
                   </tr>
                 ) : null}
               </tbody>

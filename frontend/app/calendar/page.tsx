@@ -550,7 +550,11 @@ export default function CalendarPage() {
     event.preventDefault();
     await createSession(
       calendarSessionForm,
-      (currentSessionDate) => setCalendarSessionForm(createSessionEmpty(currentSessionDate)),
+      (currentSessionDate) =>
+        setCalendarSessionForm((prev) => ({
+          ...prev,
+          session_date: currentSessionDate,
+        })),
       "Failed to create session from calendar",
     );
   };
@@ -1026,12 +1030,7 @@ export default function CalendarPage() {
 
   return (
     <>
-      <PageHeader title="Calendar / Session Management" />
-      <div className="toolbar">
-        <button onClick={() => void load(true)} disabled={isReloading}>
-          {isReloading ? "再読込中..." : "再読込"}
-        </button>
-      </div>
+      <PageHeader title="Calendar / Session Management" onReload={() => void load(true)} isReloading={isReloading} />
       <div className="tab-row" role="tablist" aria-label="calendar tabs">
         <button
           className={`tab-btn ${activeTab === "visual" ? "active" : ""}`.trim()}
@@ -1329,26 +1328,6 @@ export default function CalendarPage() {
                 />
                 intensive
               </label>
-              <input
-                placeholder="group code"
-                value={calendarSessionForm.intensive_group_code}
-                onChange={(e) =>
-                  setCalendarSessionForm((prev) => ({
-                    ...prev,
-                    intensive_group_code: e.target.value,
-                  }))
-                }
-              />
-              <input
-                placeholder="note"
-                value={calendarSessionForm.status_note}
-                onChange={(e) =>
-                  setCalendarSessionForm((prev) => ({
-                    ...prev,
-                    status_note: e.target.value,
-                  }))
-                }
-              />
               <button className="primary" type="submit">
                 追加
               </button>

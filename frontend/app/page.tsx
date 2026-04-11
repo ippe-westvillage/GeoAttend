@@ -121,13 +121,7 @@ export default function DashboardPage() {
 
   return (
     <>
-      <PageHeader title="Dashboard" />
-      <div className="toolbar">
-        <button onClick={() => void load(true)} disabled={isReloading}>
-          {isReloading ? "再読込中..." : "再読込"}
-        </button>
-        <span className="timestamp">今日の運用状況とGPSチェック履歴</span>
-      </div>
+      <PageHeader title="Dashboard" onReload={() => void load(true)} isReloading={isReloading} />
 
       {error ? <div className="error">{error}</div> : null}
 
@@ -204,7 +198,7 @@ export default function DashboardPage() {
       </section>
 
       <section className="panel" style={{ marginTop: 14 }}>
-        <h2 className="panel-title">Today Location Checks</h2>
+        <h2 className="panel-title">Location Checks History</h2>
         <div className="table-wrap">
           <table>
             <thead>

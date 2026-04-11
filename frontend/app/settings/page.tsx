@@ -91,12 +91,7 @@ export default function SettingsPage() {
 
   return (
     <>
-      <PageHeader title="System Settings" />
-      <div className="toolbar">
-        <button onClick={() => void load(true)} disabled={isReloading}>
-          {isReloading ? "再読込中..." : "再読込"}
-        </button>
-      </div>
+      <PageHeader title="System Settings" onReload={() => void load(true)} isReloading={isReloading} />
       {error ? <div className="error">{error}</div> : null}
 
       <section className="split">

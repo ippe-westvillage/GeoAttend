@@ -18,7 +18,7 @@ const EMPTY_FORM = {
   longitude: 135.7587,
   is_all_ondemand: false,
   is_auto_schedule_enabled: true,
-  total_sessions: 15,
+  total_sessions: 14,
 };
 
 const EMPTY_SYLLABUS_FILTER = {
@@ -291,6 +291,9 @@ export default function CoursesPage() {
     try {
       setError(null);
       await apiFetch(`courses/${id}`, { method: "DELETE" });
+      if (editId === id) {
+        resetForm();
+      }
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to delete course");
@@ -299,16 +302,13 @@ export default function CoursesPage() {
 
   return (
     <>
-      <PageHeader title="Course Management" />
+      <PageHeader title="Course Management" onReload={() => void load(true)} isReloading={isReloading} />
       <div className="toolbar">
         <select value={filterSemester} onChange={(e) => setFilterSemester(e.target.value as Semester | "")}>
           <option value="">All Semesters</option>
           <option value="spring">Spring</option>
           <option value="fall">Fall</option>
         </select>
-        <button onClick={() => void load(true)} disabled={isReloading}>
-          {isReloading ? "再読込中..." : "再読込"}
-        </button>
       </div>
 
       {error ? <div className="error">{error}</div> : null}
@@ -328,12 +328,16 @@ export default function CoursesPage() {
                   <th>Classroom</th>
                   <th>All OD</th>
                   <th>Auto</th>
-                  <th>Ops</th>
                 </tr>
               </thead>
               <tbody>
                 {courses.map((course) => (
-                  <tr key={course.id}>
+                  <tr
+                    key={course.id}
+                    className="clickable-row"
+                    onClick={() => onEdit(course)}
+                    style={{ background: editId === course.id ? "#f9efe7" : undefined }}
+                  >
                     <td className="mono">{course.id}</td>
                     <td>{course.course_name}</td>
                     <td>{course.semester}</td>
@@ -346,26 +350,11 @@ export default function CoursesPage() {
                     </td>
                     <td>{course.is_all_ondemand ? "yes" : "no"}</td>
                     <td>{course.is_auto_schedule_enabled ? "on" : "off"}</td>
-                    <td>
-                      <details className="row-actions">
-                        <summary className="row-actions-dots" aria-label="操作メニュー">
-                          ...
-                        </summary>
-                        <div className="row-actions-menu">
-                          <button type="button" onClick={() => onEdit(course)}>
-                            編集
-                          </button>
-                          <button className="warn" type="button" onClick={() => void onDelete(course.id)}>
-                            削除
-                          </button>
-                        </div>
-                      </details>
-                    </td>
                   </tr>
                 ))}
                 {!courses.length ? (
                   <tr>
-                    <td colSpan={9}>授業が未登録です</td>
+                    <td colSpan={8}>授業が未登録です</td>
                   </tr>
                 ) : null}
               </tbody>
@@ -438,24 +427,25 @@ export default function CoursesPage() {
                       <th>開講期</th>
                       <th>年次</th>
                       <th>教員</th>
-                      <th>Ops</th>
                     </tr>
                   </thead>
                   <tbody>
                     {loadingSyllabus ? (
                       <tr>
-                        <td colSpan={6}>候補を検索中...</td>
+                        <td colSpan={5}>候補を検索中...</td>
                       </tr>
                     ) : null}
                     {!loadingSyllabus &&
                       syllabusMatches.map((course, index) => (
                         <tr
                           key={`${course.syllabus_url || course.course_name}-${course.weekday_period}-${course.assigned_year}-${index}`}
+                          className="clickable-row"
+                          onClick={() => applySyllabusCourse(course)}
                         >
                           <td>
                             <div>{course.course_name}</div>
                             {course.syllabus_url ? (
-                              <a href={course.syllabus_url} target="_blank" rel="noreferrer">
+                              <a className="syllabus-link" href={course.syllabus_url} target="_blank" rel="noreferrer">
                                 syllabus
                               </a>
                             ) : null}
@@ -464,16 +454,11 @@ export default function CoursesPage() {
                           <td>{course.opening_term}</td>
                           <td>{course.assigned_year}</td>
                           <td>{course.instructors.join(" / ")}</td>
-                          <td>
-                            <button type="button" onClick={() => applySyllabusCourse(course)}>
-                              選択
-                            </button>
-                          </td>
                         </tr>
                       ))}
                     {!loadingSyllabus && !syllabusMatches.length ? (
                       <tr>
-                        <td colSpan={6}>該当するコース候補がありません</td>
+                        <td colSpan={5}>該当するコース候補がありません</td>
                       </tr>
                     ) : null}
                   </tbody>
@@ -542,21 +527,6 @@ export default function CoursesPage() {
                 </option>
               ))}
             </select>
-
-            <div className="toolbar">
-              <input
-                type="number"
-                step="0.0000001"
-                value={form.latitude}
-                readOnly
-              />
-              <input
-                type="number"
-                step="0.0000001"
-                value={form.longitude}
-                readOnly
-              />
-            </div>
             {selectedBuilding?.map_link_url ? (
               <a href={selectedBuilding.map_link_url} target="_blank" rel="noreferrer">
                 建物座標の参照元リンク（Google Maps）
@@ -595,6 +565,11 @@ export default function CoursesPage() {
               <button className="primary" type="submit">
                 保存
               </button>
+              {editId ? (
+                <button className="warn" type="button" onClick={() => void onDelete(editId)}>
+                  削除
+                </button>
+              ) : null}
               <button type="button" onClick={resetForm}>
                 クリア
               </button>
