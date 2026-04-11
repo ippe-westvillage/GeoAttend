@@ -1,9 +1,12 @@
+from __future__ import annotations
+
 from fastapi import HTTPException, status
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.repositories.classroom_repository import ClassroomRepository
 from app.repositories.course_repository import CourseRepository
+from app.repositories.period_repository import PeriodRepository
 from app.schemas.classroom import ClassroomCreate, ClassroomUpdate
 from app.schemas.course import CourseCreate, CourseUpdate
 
@@ -12,6 +15,7 @@ class CourseService:
     def __init__(self, db: Session) -> None:
         self.repo = CourseRepository(db)
         self.classroom_repo = ClassroomRepository(db)
+        self.period_repo = PeriodRepository(db)
 
     def list(self, semester=None, weekday=None, period=None):
         return self.repo.list(semester=semester, weekday=weekday, period=period)
@@ -120,10 +124,26 @@ class CourseService:
         return classroom.id
 
     @staticmethod
-    def _validate_period_range(period: int, period_count: int) -> None:
+    def _missing_period_numbers(
+        available_periods: set[int],
+        period: int,
+        period_count: int,
+    ) -> list[int]:
         period_end = period + period_count - 1
-        if period_end > 5:
+        return [period_number for period_number in range(period, period_end + 1) if period_number not in available_periods]
+
+    def _validate_period_range(self, period: int, period_count: int) -> None:
+        period_numbers = {item.period_number for item in self.period_repo.list()}
+        if not period_numbers:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail="period + period_count - 1 must be <= 5",
+                detail="No period definitions exist. Configure periods first.",
+            )
+
+        missing = self._missing_period_numbers(period_numbers, period, period_count)
+        if missing:
+            missing_text = ", ".join(str(value) for value in missing)
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=f"Period definitions are missing for: {missing_text}",
             )

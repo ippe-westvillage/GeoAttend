@@ -9,6 +9,7 @@ from app.api import (
     classrooms,
     courses,
     dashboard,
+    extensions,
     health,
     location_checks,
     maps,
@@ -66,3 +67,4 @@ app.include_router(system_settings.router, prefix="/api")
 app.include_router(pyicloud.router, prefix="/api")
 app.include_router(meta.router, prefix="/api")
 app.include_router(syllabus.router, prefix="/api")
+app.include_router(extensions.router, prefix="/api")

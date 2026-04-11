@@ -8,6 +8,7 @@ from urllib.request import urlopen
 
 from fastapi import HTTPException, status
 
+from app.core.config import get_settings
 from app.schemas.campus_catalog import BuildingCatalogItem, CampusCatalogRead
 
 CAMPUSMAP_JS_URL = "https://jvweb.kyoto-su.ac.jp/s/campusmap/campusmap.js?0021"
@@ -23,7 +24,11 @@ class CampusCatalogService:
 
     def __init__(self, cache_ttl_minutes: int = 360) -> None:
         self.cache_ttl_minutes = cache_ttl_minutes
-        self.snapshot_path = Path(__file__).resolve().parents[1] / "data" / "kyoto_su_campus_catalog.json"
+        settings = get_settings()
+        if settings.campus_catalog_snapshot_path:
+            self.snapshot_path = Path(settings.campus_catalog_snapshot_path)
+        else:
+            self.snapshot_path = Path(__file__).resolve().parents[1] / "data" / "kyoto_su_campus_catalog.json"
 
     def get_catalog(self, force_refresh: bool = False) -> CampusCatalogRead:
         now = datetime.now(timezone.utc)

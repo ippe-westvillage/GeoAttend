@@ -1,5 +1,6 @@
 from fastapi import APIRouter, Depends, Query
 
+from app.core.extensions import EXTENSION_KYOTO_SU, require_extension
 from app.core.security import basic_auth
 from app.schemas.syllabus import SyllabusCourseRead, SyllabusFilterOptionsRead
 from app.services.syllabus_service import SyllabusService
@@ -9,6 +10,7 @@ router = APIRouter(prefix="/syllabus", tags=["syllabus"], dependencies=[Depends(
 
 @router.get("/options", response_model=SyllabusFilterOptionsRead)
 def get_syllabus_options(force_refresh: bool = False):
+    require_extension(EXTENSION_KYOTO_SU)
     service = SyllabusService()
     return service.get_filter_options(force_refresh=force_refresh)
 
@@ -22,6 +24,7 @@ def search_syllabus_courses(
     haitou_nenji: str = Query(default=""),
     limit: int = Query(default=20, ge=1, le=100),
 ):
+    require_extension(EXTENSION_KYOTO_SU)
     service = SyllabusService()
     return service.search_courses(
         query=query,

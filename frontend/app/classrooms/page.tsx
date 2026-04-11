@@ -1,33 +1,69 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { FormEvent, useEffect, useMemo, useState } from "react";
 
 import { CoordinatePicker } from "@/app/components/coordinate-picker";
 import { PageHeader } from "@/app/components/page-header";
 import { apiFetch } from "@/lib/api";
-import { CampusCatalog } from "@/lib/types";
+import { CampusCatalog, Classroom, ExtensionInfo } from "@/lib/types";
+
+const DEFAULT_LAT = 35.0722;
+const DEFAULT_LON = 135.7587;
+
+type ClassroomFormState = {
+  building_name: string;
+  room_name: string;
+  latitude: string;
+  longitude: string;
+  note: string;
+};
+
+const EMPTY_FORM: ClassroomFormState = {
+  building_name: "",
+  room_name: "",
+  latitude: String(DEFAULT_LAT),
+  longitude: String(DEFAULT_LON),
+  note: "",
+};
 
 export default function ClassroomsPage() {
+  const [classrooms, setClassrooms] = useState<Classroom[]>([]);
+  const [extensions, setExtensions] = useState<ExtensionInfo[]>([]);
   const [catalog, setCatalog] = useState<CampusCatalog | null>(null);
-  const [selectedBuildingName, setSelectedBuildingName] = useState<string>("");
-  const [editLatitude, setEditLatitude] = useState<number>(35.0722);
-  const [editLongitude, setEditLongitude] = useState<number>(135.7587);
+  const [catalogBuildingName, setCatalogBuildingName] = useState("");
+  const [catalogRoomName, setCatalogRoomName] = useState("");
+  const [form, setForm] = useState<ClassroomFormState>(EMPTY_FORM);
+  const [editId, setEditId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [isReloading, setIsReloading] = useState(false);
 
-  const load = async (forceRefreshCatalog = false, showReloading = false) => {
+  const kyotoExtensionEnabled = extensions.some((item) => item.key === "kyoto_su" && item.enabled);
+
+  const load = async (showReloading = false) => {
     if (showReloading) setIsReloading(true);
     try {
       setError(null);
-      const catalogData = await apiFetch<CampusCatalog>(
-        forceRefreshCatalog ? "classrooms/catalog?force_refresh=true" : "classrooms/catalog",
-      );
-      setCatalog(catalogData);
-      if (!selectedBuildingName && catalogData.buildings.length) {
-        setSelectedBuildingName(catalogData.buildings[0].building_name);
+      const [classroomData, extensionData] = await Promise.all([
+        apiFetch<Classroom[]>("classrooms"),
+        apiFetch<ExtensionInfo[]>("extensions"),
+      ]);
+      setClassrooms(classroomData);
+      setExtensions(extensionData);
+
+      const isKyotoEnabled = extensionData.some((item) => item.key === "kyoto_su" && item.enabled);
+      if (isKyotoEnabled) {
+        const catalogData = await apiFetch<CampusCatalog>("classrooms/catalog");
+        setCatalog(catalogData);
+        if (!catalogBuildingName && catalogData.buildings.length > 0) {
+          setCatalogBuildingName(catalogData.buildings[0].building_name);
+        }
+      } else {
+        setCatalog(null);
+        setCatalogBuildingName("");
+        setCatalogRoomName("");
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load building catalog");
+      setError(err instanceof Error ? err.message : "Failed to load classrooms");
     } finally {
       if (showReloading) setIsReloading(false);
     }
@@ -37,183 +73,264 @@ export default function ClassroomsPage() {
     void load();
   }, []);
 
-  const selectedBuilding = useMemo(() => {
-    if (!catalog || !selectedBuildingName) return null;
-    return catalog.buildings.find((building) => building.building_name === selectedBuildingName) || null;
-  }, [catalog, selectedBuildingName]);
+  const selectedCatalogBuilding = useMemo(() => {
+    if (!catalog || !catalogBuildingName) return null;
+    return catalog.buildings.find((item) => item.building_name === catalogBuildingName) || null;
+  }, [catalog, catalogBuildingName]);
+
+  const catalogRoomOptions = useMemo(() => {
+    if (!catalog || !catalogBuildingName) return [];
+    return catalog.rooms_by_building[catalogBuildingName] || [];
+  }, [catalog, catalogBuildingName]);
 
   useEffect(() => {
-    if (!selectedBuilding) return;
-    setEditLatitude(Number(selectedBuilding.latitude));
-    setEditLongitude(Number(selectedBuilding.longitude));
-  }, [selectedBuilding]);
+    if (!selectedCatalogBuilding) return;
+    setForm((prev) => ({
+      ...prev,
+      building_name: prev.building_name || selectedCatalogBuilding.building_name,
+      latitude: prev.latitude || String(selectedCatalogBuilding.latitude),
+      longitude: prev.longitude || String(selectedCatalogBuilding.longitude),
+    }));
+  }, [selectedCatalogBuilding]);
 
-  const selectedRooms = selectedBuildingName ? catalog?.rooms_by_building[selectedBuildingName] || [] : [];
-  const coordinatesMatchSelected = useMemo(() => {
-    if (!selectedBuilding) return false;
-    const epsilon = 0.0000001;
-    return (
-      Math.abs(Number(editLatitude) - Number(selectedBuilding.latitude)) < epsilon &&
-      Math.abs(Number(editLongitude) - Number(selectedBuilding.longitude)) < epsilon
-    );
-  }, [editLatitude, editLongitude, selectedBuilding]);
-  const isAlreadyInitial = Boolean(selectedBuilding && !selectedBuilding.is_overridden && coordinatesMatchSelected);
+  const currentLat = Number(form.latitude);
+  const currentLon = Number(form.longitude);
+  const validCoordinateInput = Number.isFinite(currentLat) && Number.isFinite(currentLon);
 
-  const selectBuilding = (buildingName: string) => {
-    setSelectedBuildingName(buildingName);
+  const resetForm = () => {
+    setForm(EMPTY_FORM);
+    setEditId(null);
   };
 
-  const saveCoordinates = async () => {
-    if (!selectedBuildingName) return;
+  const applyCatalogSelection = () => {
+    if (!selectedCatalogBuilding) return;
+    setForm((prev) => ({
+      ...prev,
+      building_name: selectedCatalogBuilding.building_name,
+      room_name: catalogRoomName,
+      latitude: String(selectedCatalogBuilding.latitude),
+      longitude: String(selectedCatalogBuilding.longitude),
+    }));
+  };
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    const latitude = Number(form.latitude);
+    const longitude = Number(form.longitude);
+    if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) {
+      setError("緯度・経度を正しく入力してください");
+      return;
+    }
+
     try {
       setError(null);
-      await apiFetch(`classrooms/buildings/${encodeURIComponent(selectedBuildingName)}/coordinates`, {
-        method: "PUT",
-        body: JSON.stringify({
-          latitude: Number(editLatitude),
-          longitude: Number(editLongitude),
-        }),
-      });
+      const payload = {
+        building_name: form.building_name.trim(),
+        room_name: form.room_name.trim(),
+        latitude,
+        longitude,
+        note: form.note.trim() || null,
+      };
+
+      if (editId !== null) {
+        await apiFetch(`classrooms/${editId}`, {
+          method: "PUT",
+          body: JSON.stringify(payload),
+        });
+      } else {
+        await apiFetch("classrooms", {
+          method: "POST",
+          body: JSON.stringify(payload),
+        });
+      }
+
+      resetForm();
       await load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to save building coordinates");
+      setError(err instanceof Error ? err.message : "Failed to save classroom");
     }
   };
 
-  const resetCoordinates = async () => {
-    if (!selectedBuildingName) return;
+  const onEdit = (classroom: Classroom) => {
+    setEditId(classroom.id);
+    setForm({
+      building_name: classroom.building_name,
+      room_name: classroom.room_name,
+      latitude: String(classroom.latitude),
+      longitude: String(classroom.longitude),
+      note: classroom.note || "",
+    });
+  };
+
+  const onDelete = async (id: number) => {
+    if (!confirm("この教室を削除しますか？")) return;
     try {
       setError(null);
-      await apiFetch(`classrooms/buildings/${encodeURIComponent(selectedBuildingName)}/coordinates`, {
-        method: "DELETE",
-      });
+      await apiFetch(`classrooms/${id}`, { method: "DELETE" });
+      if (editId === id) {
+        resetForm();
+      }
       await load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to reset building coordinates");
+      setError(err instanceof Error ? err.message : "Failed to delete classroom");
     }
   };
 
   return (
     <>
-      <PageHeader title="Classroom Management" onReload={() => void load(true, true)} isReloading={isReloading} />
+      <PageHeader title="Classroom Management" onReload={() => void load(true)} isReloading={isReloading} />
 
       {error ? <div className="error">{error}</div> : null}
 
       <section className="split">
         <div className="panel">
-          <h2 className="panel-title">Saved Buildings</h2>
-          <div className="table-wrap" style={{ maxHeight: 360 }}>
+          <h2 className="panel-title">Classrooms</h2>
+          <div className="table-wrap" style={{ maxHeight: 520 }}>
             <table>
               <thead>
                 <tr>
+                  <th>ID</th>
                   <th>Building</th>
+                  <th>Room</th>
                   <th>Latitude</th>
                   <th>Longitude</th>
+                  <th />
                 </tr>
               </thead>
               <tbody>
-                {(catalog?.buildings || []).map((building) => (
+                {classrooms.map((classroom) => (
                   <tr
-                    key={building.building_name}
+                    key={classroom.id}
                     className="clickable-row"
-                    onClick={() => selectBuilding(building.building_name)}
-                    style={{
-                      cursor: "pointer",
-                      background: selectedBuildingName === building.building_name ? "#f9efe7" : undefined,
-                    }}
+                    onClick={() => onEdit(classroom)}
+                    style={{ background: editId === classroom.id ? "#f9efe7" : undefined }}
                   >
-                    <td>{building.building_name}</td>
-                    <td className="mono">{Number(building.latitude).toFixed(6)}</td>
-                    <td className="mono">{Number(building.longitude).toFixed(6)}</td>
+                    <td className="mono">{classroom.id}</td>
+                    <td>{classroom.building_name}</td>
+                    <td>{classroom.room_name}</td>
+                    <td className="mono">{Number(classroom.latitude).toFixed(6)}</td>
+                    <td className="mono">{Number(classroom.longitude).toFixed(6)}</td>
+                    <td>
+                      <button
+                        className="warn"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          void onDelete(classroom.id);
+                        }}
+                      >
+                        削除
+                      </button>
+                    </td>
                   </tr>
                 ))}
-                {!catalog?.buildings?.length ? (
+                {!classrooms.length ? (
                   <tr>
-                    <td colSpan={3}>建物データがありません</td>
+                    <td colSpan={6}>教室が未登録です</td>
                   </tr>
                 ) : null}
               </tbody>
             </table>
-          </div>
-
-          <h3 className="panel-title" style={{ marginTop: 12 }}>
-            Rooms in {selectedBuildingName || "-"}
-          </h3>
-          <div className="table-wrap" style={{ maxHeight: 260 }}>
-            <table>
-              <thead>
-                <tr>
-                  <th>Room Name</th>
-                </tr>
-              </thead>
-              <tbody>
-                {selectedRooms.map((roomName) => (
-                  <tr key={roomName}>
-                    <td>{roomName}</td>
-                  </tr>
-                ))}
-                {!selectedRooms.length ? (
-                  <tr>
-                    <td>教室がありません</td>
-                  </tr>
-                ) : null}
-              </tbody>
-            </table>
-          </div>
-
-          <div className="mono" style={{ fontSize: "0.82rem", marginTop: 10 }}>
-            catalog source: {catalog?.source || "-"} / updated: {catalog?.fetched_at || "-"}
           </div>
         </div>
 
         <div className="panel">
-          <h2 className="panel-title">Building Map & Coordinates</h2>
-          {selectedBuildingName ? (
-            <>
-              <div style={{ marginBottom: 8 }}>{selectedBuildingName}</div>
+          <h2 className="panel-title">{editId !== null ? `Edit #${editId}` : "Create Classroom"}</h2>
+          <form onSubmit={submit} className="toolbar" style={{ flexDirection: "column", alignItems: "stretch" }}>
+            <input
+              required
+              placeholder="Building Name"
+              value={form.building_name}
+              onChange={(e) => setForm((prev) => ({ ...prev, building_name: e.target.value }))}
+            />
+            <input
+              required
+              placeholder="Room Name"
+              value={form.room_name}
+              onChange={(e) => setForm((prev) => ({ ...prev, room_name: e.target.value }))}
+            />
+            <div className="toolbar">
+              <input
+                required
+                type="number"
+                step="0.0000001"
+                value={form.latitude}
+                onChange={(e) => setForm((prev) => ({ ...prev, latitude: e.target.value }))}
+                placeholder="Latitude"
+              />
+              <input
+                required
+                type="number"
+                step="0.0000001"
+                value={form.longitude}
+                onChange={(e) => setForm((prev) => ({ ...prev, longitude: e.target.value }))}
+                placeholder="Longitude"
+              />
+            </div>
+            <input
+              placeholder="Note"
+              value={form.note}
+              onChange={(e) => setForm((prev) => ({ ...prev, note: e.target.value }))}
+            />
+
+            {validCoordinateInput ? (
               <CoordinatePicker
-                latitude={Number(editLatitude)}
-                longitude={Number(editLongitude)}
+                latitude={currentLat}
+                longitude={currentLon}
                 radiusM={20}
                 onSelect={(lat, lon) => {
-                  setEditLatitude(lat);
-                  setEditLongitude(lon);
+                  setForm((prev) => ({ ...prev, latitude: String(lat), longitude: String(lon) }));
                 }}
               />
+            ) : (
+              <div className="timestamp">座標を入力すると地図選択を使えます</div>
+            )}
 
-              <div className="toolbar" style={{ marginTop: 10 }}>
-                <input
-                  type="number"
-                  step="0.0000001"
-                  value={editLatitude}
-                  onChange={(e) => setEditLatitude(Number(e.target.value))}
-                />
-                <input
-                  type="number"
-                  step="0.0000001"
-                  value={editLongitude}
-                  onChange={(e) => setEditLongitude(Number(e.target.value))}
-                />
-              </div>
-
-              <div className="toolbar">
-                <button className="primary" onClick={() => void saveCoordinates()}>
-                  座標を保存
+            <div className="toolbar">
+              <button className="primary" type="submit">
+                保存
+              </button>
+              {editId !== null ? (
+                <button className="warn" type="button" onClick={() => void onDelete(editId)}>
+                  削除
                 </button>
-                <button
-                  onClick={() => void resetCoordinates()}
-                  disabled={isAlreadyInitial}
-                  title={isAlreadyInitial ? "すでに初期値です" : undefined}
-                >
-                  座標を初期値に戻す
-                </button>
-              </div>
-            </>
-          ) : (
-            <div>建物を選択してください</div>
-          )}
+              ) : null}
+              <button type="button" onClick={resetForm}>
+                クリア
+              </button>
+            </div>
+          </form>
         </div>
       </section>
+
+      {kyotoExtensionEnabled ? (
+        <section className="panel" style={{ marginTop: 14 }}>
+          <h2 className="panel-title">Kyoto-SU Extension: Building Catalog</h2>
+          <div className="toolbar">
+            <select value={catalogBuildingName} onChange={(e) => setCatalogBuildingName(e.target.value)}>
+              <option value="">建物を選択</option>
+              {(catalog?.buildings || []).map((item) => (
+                <option key={item.building_name} value={item.building_name}>
+                  {item.building_name}
+                </option>
+              ))}
+            </select>
+            <select value={catalogRoomName} onChange={(e) => setCatalogRoomName(e.target.value)}>
+              <option value="">教室を選択</option>
+              {catalogRoomOptions.map((room) => (
+                <option key={room} value={room}>
+                  {room}
+                </option>
+              ))}
+            </select>
+            <button type="button" onClick={applyCatalogSelection} disabled={!selectedCatalogBuilding}>
+              入力フォームへ反映
+            </button>
+          </div>
+          <div className="mono" style={{ fontSize: "0.82rem", marginTop: 8 }}>
+            catalog source: {catalog?.source || "-"} / updated: {catalog?.fetched_at || "-"}
+          </div>
+        </section>
+      ) : null}
     </>
   );
 }

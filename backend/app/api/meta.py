@@ -13,4 +13,4 @@ def semesters():
 
 @router.get("/weekdays")
 def weekdays():
-    return [{"value": idx, "label": label} for idx, label in WEEKDAY_LABELS.items() if idx <= 5]
+    return [{"value": idx, "label": label} for idx, label in WEEKDAY_LABELS.items()]

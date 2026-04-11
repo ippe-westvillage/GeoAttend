@@ -4,7 +4,17 @@ import { FormEvent, useEffect, useMemo, useState } from "react";
 
 import { PageHeader } from "@/app/components/page-header";
 import { apiFetch, weekdayLabel } from "@/lib/api";
-import { CampusCatalog, Course, Semester, SyllabusCourse, SyllabusFilterOptions } from "@/lib/types";
+import {
+  Classroom,
+  Course,
+  ExtensionInfo,
+  PeriodDefinition,
+  Semester,
+  SyllabusCourse,
+  SyllabusFilterOptions,
+} from "@/lib/types";
+
+type WeekdayOption = { value: number; label: string };
 
 const EMPTY_FORM = {
   course_name: "",
@@ -12,10 +22,7 @@ const EMPTY_FORM = {
   weekday: 0,
   period: 1,
   period_count: 1,
-  building_name: "",
-  room_name: "",
-  latitude: 35.0722,
-  longitude: 135.7587,
+  classroom_id: "",
   is_all_ondemand: false,
   is_auto_schedule_enabled: true,
   total_sessions: 14,
@@ -76,17 +83,22 @@ function normalizeSyllabusOptions(options: SyllabusFilterOptions | null | undefi
 }
 
 function periodRangeLabel(period: number, periodCount: number): string {
-  if (periodCount <= 1) return `${period}限`;
-  return `${period}-${period + periodCount - 1}限`;
+  if (periodCount <= 1) return `${period}`;
+  return `${period}-${period + periodCount - 1}`;
 }
 
 export default function CoursesPage() {
   const [courses, setCourses] = useState<Course[]>([]);
-  const [catalog, setCatalog] = useState<CampusCatalog | null>(null);
+  const [classrooms, setClassrooms] = useState<Classroom[]>([]);
+  const [periods, setPeriods] = useState<PeriodDefinition[]>([]);
+  const [weekdayOptions, setWeekdayOptions] = useState<WeekdayOption[]>([]);
+  const [extensions, setExtensions] = useState<ExtensionInfo[]>([]);
+
   const [syllabusOptions, setSyllabusOptions] = useState<SyllabusFilterOptions | null>(null);
   const [syllabusFilter, setSyllabusFilter] = useState(EMPTY_SYLLABUS_FILTER);
   const [syllabusMatches, setSyllabusMatches] = useState<SyllabusCourse[]>([]);
   const [loadingSyllabus, setLoadingSyllabus] = useState(false);
+
   const [form, setForm] = useState(EMPTY_FORM);
   const [editId, setEditId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -94,11 +106,27 @@ export default function CoursesPage() {
   const [isReloading, setIsReloading] = useState(false);
   const [hasHydratedSyllabusFilter, setHasHydratedSyllabusFilter] = useState(false);
 
-  const buildingOptions = catalog?.buildings || [];
-  const roomOptions = form.building_name ? catalog?.rooms_by_building[form.building_name] || [] : [];
-  const selectedBuilding = useMemo(
-    () => buildingOptions.find((item) => item.building_name === form.building_name),
-    [buildingOptions, form.building_name],
+  const kyotoExtensionEnabled = extensions.some((item) => item.key === "kyoto_su" && item.enabled);
+  const periodNumbers = useMemo(
+    () => periods.map((item) => item.period_number).sort((a, b) => a - b),
+    [periods],
+  );
+
+  const maxPeriodCountForStart = useMemo(() => {
+    if (!periodNumbers.length) return 1;
+    const periodSet = new Set(periodNumbers);
+    let cursor = form.period;
+    let count = 0;
+    while (periodSet.has(cursor) && count < 20) {
+      count += 1;
+      cursor += 1;
+    }
+    return Math.max(1, count);
+  }, [form.period, periodNumbers]);
+
+  const periodCountOptions = useMemo(
+    () => Array.from({ length: maxPeriodCountForStart }, (_, idx) => idx + 1),
+    [maxPeriodCountForStart],
   );
 
   const load = async (showReloading = false) => {
@@ -106,24 +134,44 @@ export default function CoursesPage() {
     try {
       setError(null);
       const query = filterSemester ? `?semester=${filterSemester}` : "";
-      const [courseData, catalogData] = await Promise.all([
+      const [courseData, classroomData, periodData, weekdayData, extensionData] = await Promise.all([
         apiFetch<Course[]>(`courses${query}`),
-        apiFetch<CampusCatalog>("classrooms/catalog"),
+        apiFetch<Classroom[]>("classrooms"),
+        apiFetch<PeriodDefinition[]>("periods"),
+        apiFetch<WeekdayOption[]>("meta/weekdays"),
+        apiFetch<ExtensionInfo[]>("extensions"),
       ]);
       setCourses(courseData);
-      setCatalog(catalogData);
+      setClassrooms(classroomData);
+      setPeriods(periodData);
+      setWeekdayOptions(weekdayData);
+      setExtensions(extensionData);
 
-      let optionData = FALLBACK_SYLLABUS_OPTIONS;
-      try {
-        optionData = normalizeSyllabusOptions(await apiFetch<SyllabusFilterOptions>("syllabus/options"));
-      } catch {
-        optionData = FALLBACK_SYLLABUS_OPTIONS;
+      const sortedPeriods = periodData.map((item) => item.period_number).sort((a, b) => a - b);
+      if (sortedPeriods.length > 0) {
+        setForm((prev) => ({
+          ...prev,
+          period: sortedPeriods.includes(prev.period) ? prev.period : sortedPeriods[0],
+        }));
       }
-      setSyllabusOptions(optionData);
-      setSyllabusFilter((prev) => ({
-        ...prev,
-        rishuu_nendo: prev.rishuu_nendo || optionData.rishuu_nendo_options[0]?.value || CURRENT_YEAR,
-      }));
+
+      const isKyotoEnabled = extensionData.some((item) => item.key === "kyoto_su" && item.enabled);
+      if (isKyotoEnabled) {
+        let optionData = FALLBACK_SYLLABUS_OPTIONS;
+        try {
+          optionData = normalizeSyllabusOptions(await apiFetch<SyllabusFilterOptions>("syllabus/options"));
+        } catch {
+          optionData = FALLBACK_SYLLABUS_OPTIONS;
+        }
+        setSyllabusOptions(optionData);
+        setSyllabusFilter((prev) => ({
+          ...prev,
+          rishuu_nendo: prev.rishuu_nendo || optionData.rishuu_nendo_options[0]?.value || CURRENT_YEAR,
+        }));
+      } else {
+        setSyllabusOptions(null);
+        setSyllabusMatches([]);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load courses");
     } finally {
@@ -134,6 +182,12 @@ export default function CoursesPage() {
   useEffect(() => {
     void load();
   }, [filterSemester]);
+
+  useEffect(() => {
+    if (form.period_count > maxPeriodCountForStart) {
+      setForm((prev) => ({ ...prev, period_count: maxPeriodCountForStart }));
+    }
+  }, [form.period_count, maxPeriodCountForStart]);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -162,6 +216,11 @@ export default function CoursesPage() {
   }, [syllabusFilter, hasHydratedSyllabusFilter]);
 
   useEffect(() => {
+    if (!kyotoExtensionEnabled) {
+      setSyllabusMatches([]);
+      return;
+    }
+
     const query = form.course_name.trim();
     if (!syllabusFilter.rishuu_nendo) {
       setSyllabusMatches([]);
@@ -190,23 +249,18 @@ export default function CoursesPage() {
     }, 350);
 
     return () => clearTimeout(timer);
-  }, [form.course_name, syllabusFilter]);
+  }, [form.course_name, kyotoExtensionEnabled, syllabusFilter]);
 
   const resetForm = () => {
-    setForm(EMPTY_FORM);
+    const firstPeriod = periodNumbers[0] || 1;
+    const firstWeekday = weekdayOptions[0]?.value ?? 0;
+    setForm({
+      ...EMPTY_FORM,
+      period: firstPeriod,
+      weekday: firstWeekday,
+    });
     setEditId(null);
     setSyllabusMatches([]);
-  };
-
-  const onBuildingChange = (buildingName: string) => {
-    const selected = buildingOptions.find((item) => item.building_name === buildingName);
-    setForm((prev) => ({
-      ...prev,
-      building_name: buildingName,
-      room_name: "",
-      latitude: selected ? Number(selected.latitude) : prev.latitude,
-      longitude: selected ? Number(selected.longitude) : prev.longitude,
-    }));
   };
 
   const applySyllabusCourse = (course: SyllabusCourse) => {
@@ -221,28 +275,24 @@ export default function CoursesPage() {
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    if (Number(form.period) + Number(form.period_count) - 1 > 5) {
-      setError("開始時限と連続時限数の組み合わせが不正です（最大5限まで）");
+    if (!periodNumbers.length) {
+      setError("時限定義がありません。Settings画面で時限を作成してください。");
       return;
     }
-    if (form.building_name && !form.room_name) {
-      setError("建物を選択した場合は教室も選択してください");
+    if (form.period_count > maxPeriodCountForStart) {
+      setError("開始時限と連続コマ数の組み合わせが不正です");
       return;
     }
 
     try {
       setError(null);
       const payload = {
-        course_name: form.course_name,
+        course_name: form.course_name.trim(),
         semester: form.semester,
         weekday: Number(form.weekday),
         period: Number(form.period),
         period_count: Number(form.period_count),
-        classroom_id: null,
-        building_name: form.building_name || null,
-        room_name: form.room_name || null,
-        latitude: form.building_name ? Number(form.latitude) : null,
-        longitude: form.building_name ? Number(form.longitude) : null,
+        classroom_id: form.classroom_id ? Number(form.classroom_id) : null,
         is_all_ondemand: form.is_all_ondemand,
         is_auto_schedule_enabled: form.is_auto_schedule_enabled,
         total_sessions: Number(form.total_sessions),
@@ -275,10 +325,7 @@ export default function CoursesPage() {
       weekday: course.weekday,
       period: course.period,
       period_count: course.period_count,
-      building_name: course.classroom?.building_name || "",
-      room_name: course.classroom?.room_name || "",
-      latitude: Number(course.classroom?.latitude || 35.0722),
-      longitude: Number(course.classroom?.longitude || 135.7587),
+      classroom_id: course.classroom_id ? String(course.classroom_id) : "",
       is_all_ondemand: course.is_all_ondemand,
       is_auto_schedule_enabled: course.is_auto_schedule_enabled,
       total_sessions: course.total_sessions,
@@ -365,50 +412,52 @@ export default function CoursesPage() {
         <div className="panel">
           <h2 className="panel-title">{editId ? `Edit #${editId}` : "Create Course"}</h2>
           <form onSubmit={submit} className="toolbar" style={{ flexDirection: "column", alignItems: "stretch" }}>
-            <div className="toolbar" style={{ marginBottom: 0 }}>
-              <select
-                value={syllabusFilter.kaikou_gakubu}
-                onChange={(e) => setSyllabusFilter((prev) => ({ ...prev, kaikou_gakubu: e.target.value }))}
-              >
-                {(syllabusOptions?.kaikou_gakubu_options || []).map((option, idx) => (
-                  <option key={`g-${option.value || "none"}-${idx}`} value={option.value}>
-                    学部: {option.label}
-                  </option>
-                ))}
-              </select>
-              <select
-                value={syllabusFilter.haitou_nenji}
-                onChange={(e) => setSyllabusFilter((prev) => ({ ...prev, haitou_nenji: e.target.value }))}
-              >
-                <option value="">学年: －指定なし－</option>
-                {(syllabusOptions?.haitou_nenji_options || []).map((option, idx) => (
-                  <option key={`y-${option.value}-${idx}`} value={option.value}>
-                    学年: {option.label}
-                  </option>
-                ))}
-              </select>
-              <select
-                value={syllabusFilter.kaikouki}
-                onChange={(e) => setSyllabusFilter((prev) => ({ ...prev, kaikouki: e.target.value }))}
-              >
-                <option value="">セメスタ: －指定なし－</option>
-                {(syllabusOptions?.kaikouki_options || []).map((option, idx) => (
-                  <option key={`k-${option.value || "none"}-${idx}`} value={option.value}>
-                    セメスタ: {option.label}
-                  </option>
-                ))}
-              </select>
-              <select
-                value={syllabusFilter.rishuu_nendo}
-                onChange={(e) => setSyllabusFilter((prev) => ({ ...prev, rishuu_nendo: e.target.value }))}
-              >
-                {(syllabusOptions?.rishuu_nendo_options || []).map((option, idx) => (
-                  <option key={`n-${option.value}-${idx}`} value={option.value}>
-                    年度: {option.label}
-                  </option>
-                ))}
-              </select>
-            </div>
+            {kyotoExtensionEnabled ? (
+              <div className="toolbar" style={{ marginBottom: 0 }}>
+                <select
+                  value={syllabusFilter.kaikou_gakubu}
+                  onChange={(e) => setSyllabusFilter((prev) => ({ ...prev, kaikou_gakubu: e.target.value }))}
+                >
+                  {(syllabusOptions?.kaikou_gakubu_options || []).map((option, idx) => (
+                    <option key={`g-${option.value || "none"}-${idx}`} value={option.value}>
+                      学部: {option.label}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={syllabusFilter.haitou_nenji}
+                  onChange={(e) => setSyllabusFilter((prev) => ({ ...prev, haitou_nenji: e.target.value }))}
+                >
+                  <option value="">学年: －指定なし－</option>
+                  {(syllabusOptions?.haitou_nenji_options || []).map((option, idx) => (
+                    <option key={`y-${option.value}-${idx}`} value={option.value}>
+                      学年: {option.label}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={syllabusFilter.kaikouki}
+                  onChange={(e) => setSyllabusFilter((prev) => ({ ...prev, kaikouki: e.target.value }))}
+                >
+                  <option value="">セメスタ: －指定なし－</option>
+                  {(syllabusOptions?.kaikouki_options || []).map((option, idx) => (
+                    <option key={`k-${option.value || "none"}-${idx}`} value={option.value}>
+                      セメスタ: {option.label}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={syllabusFilter.rishuu_nendo}
+                  onChange={(e) => setSyllabusFilter((prev) => ({ ...prev, rishuu_nendo: e.target.value }))}
+                >
+                  {(syllabusOptions?.rishuu_nendo_options || []).map((option, idx) => (
+                    <option key={`n-${option.value}-${idx}`} value={option.value}>
+                      年度: {option.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            ) : null}
 
             <input
               placeholder="Course Name"
@@ -417,7 +466,7 @@ export default function CoursesPage() {
               required
             />
 
-            {loadingSyllabus || syllabusMatches.length > 0 ? (
+            {kyotoExtensionEnabled && (loadingSyllabus || syllabusMatches.length > 0) ? (
               <div className="table-wrap" style={{ maxHeight: 220 }}>
                 <table>
                   <thead>
@@ -478,9 +527,9 @@ export default function CoursesPage() {
                 value={form.weekday}
                 onChange={(e) => setForm((prev) => ({ ...prev, weekday: Number(e.target.value) }))}
               >
-                {[0, 1, 2, 3, 4, 5].map((weekday) => (
-                  <option key={weekday} value={weekday}>
-                    {weekdayLabel(weekday)}
+                {weekdayOptions.map((item) => (
+                  <option key={`weekday-${item.value}`} value={item.value}>
+                    {item.label}
                   </option>
                 ))}
               </select>
@@ -488,9 +537,9 @@ export default function CoursesPage() {
                 value={form.period}
                 onChange={(e) => setForm((prev) => ({ ...prev, period: Number(e.target.value) }))}
               >
-                {[1, 2, 3, 4, 5].map((period) => (
-                  <option key={period} value={period}>
-                    {period}限
+                {periodNumbers.map((period) => (
+                  <option key={`period-${period}`} value={period}>
+                    {period}
                   </option>
                 ))}
               </select>
@@ -498,39 +547,27 @@ export default function CoursesPage() {
                 value={form.period_count}
                 onChange={(e) => setForm((prev) => ({ ...prev, period_count: Number(e.target.value) }))}
               >
-                {[1, 2, 3, 4, 5].map((count) => (
-                  <option key={count} value={count} disabled={form.period + count - 1 > 5}>
+                {periodCountOptions.map((count) => (
+                  <option key={`period-count-${count}`} value={count}>
                     {count}コマ連続
                   </option>
                 ))}
               </select>
             </div>
 
-            <select value={form.building_name} onChange={(e) => onBuildingChange(e.target.value)}>
-              <option value="">建物なし（on-demand等）</option>
-              {buildingOptions.map((building) => (
-                <option key={building.building_name} value={building.building_name}>
-                  {building.building_name}
-                </option>
-              ))}
-            </select>
-
             <select
-              value={form.room_name}
-              onChange={(e) => setForm((prev) => ({ ...prev, room_name: e.target.value }))}
-              disabled={!form.building_name}
+              value={form.classroom_id}
+              onChange={(e) => setForm((prev) => ({ ...prev, classroom_id: e.target.value }))}
             >
-              <option value="">{form.building_name ? "教室を選択" : "先に建物を選択"}</option>
-              {roomOptions.map((roomName) => (
-                <option key={roomName} value={roomName}>
-                  {roomName}
+              <option value="">教室なし（on-demand等）</option>
+              {classrooms.map((classroom) => (
+                <option key={classroom.id} value={classroom.id}>
+                  {classroom.building_name} {classroom.room_name}
                 </option>
               ))}
             </select>
-            {selectedBuilding?.map_link_url ? (
-              <a href={selectedBuilding.map_link_url} target="_blank" rel="noreferrer">
-                建物座標の参照元リンク（Google Maps）
-              </a>
+            {!classrooms.length ? (
+              <div className="timestamp">教室を手動で登録するには Classrooms 画面を利用してください。</div>
             ) : null}
 
             <div className="toolbar">
@@ -566,7 +603,14 @@ export default function CoursesPage() {
                 保存
               </button>
               {editId ? (
-                <button className="warn" type="button" onClick={() => void onDelete(editId)}>
+                <button
+                  className="warn"
+                  type="button"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    void onDelete(editId);
+                  }}
+                >
                   削除
                 </button>
               ) : null}

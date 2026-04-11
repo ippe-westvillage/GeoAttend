@@ -18,6 +18,11 @@ os.environ.setdefault("DATABASE_URL", f"sqlite+pysqlite:///{TEST_DB_PATH}")
 os.environ.setdefault("APP_AUTH_USERNAME", "admin")
 os.environ.setdefault("APP_AUTH_PASSWORD", "testpass")
 os.environ.setdefault("LOCATION_PROVIDER", "mock")
+os.environ.setdefault("APP_ENABLED_EXTENSIONS", "kyoto_su")
+os.environ.setdefault(
+    "APP_CAMPUS_CATALOG_SNAPSHOT_PATH",
+    str(TEST_DATA_DIR / "kyoto_su_campus_catalog.json"),
+)
 os.environ.setdefault("APP_LOG_DIR", str(TEST_DATA_DIR / "logs"))
 os.environ.setdefault("APP_PYICLOUD_SESSION_DIR", str(TEST_DATA_DIR / "pyicloud"))
 

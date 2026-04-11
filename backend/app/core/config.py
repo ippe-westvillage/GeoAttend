@@ -39,6 +39,11 @@ class Settings(BaseSettings):
     mock_longitude: float = Field(default=135.7587, alias="MOCK_LONGITUDE")
 
     frontend_origin: str = Field(default="http://localhost:3000", alias="FRONTEND_ORIGIN")
+    enabled_extensions: str = Field(default="", alias="APP_ENABLED_EXTENSIONS")
+    campus_catalog_snapshot_path: str | None = Field(
+        default=None,
+        alias="APP_CAMPUS_CATALOG_SNAPSHOT_PATH",
+    )
 
     @property
     def pyicloud_session_path(self) -> Path:
@@ -51,6 +56,14 @@ class Settings(BaseSettings):
         path = Path(self.log_dir)
         path.mkdir(parents=True, exist_ok=True)
         return path
+
+    @property
+    def enabled_extensions_set(self) -> set[str]:
+        return {
+            token.strip().lower()
+            for token in self.enabled_extensions.split(",")
+            if token.strip()
+        }
 
 
 @lru_cache(maxsize=1)

@@ -57,6 +57,21 @@ export interface SyllabusCourse {
   syllabus_url?: string | null;
 }
 
+export interface ExtensionInfo {
+  key: string;
+  label: string;
+  description: string;
+  capabilities: string[];
+  enabled: boolean;
+}
+
+export interface PeriodDefinition {
+  id: number;
+  period_number: number;
+  start_time: string;
+  end_time: string;
+}
+
 export interface Course {
   id: number;
   course_name: string;

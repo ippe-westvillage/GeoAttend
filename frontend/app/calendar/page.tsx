@@ -12,6 +12,7 @@ import {
   CalendarOverride,
   Course,
   CourseSession,
+  PeriodDefinition,
   Semester,
 } from "@/lib/types";
 
@@ -298,6 +299,7 @@ export default function CalendarPage() {
   const [overrides, setOverrides] = useState<CalendarOverride[]>([]);
   const [sessions, setSessions] = useState<CourseSession[]>([]);
   const [courses, setCourses] = useState<Course[]>([]);
+  const [periods, setPeriods] = useState<PeriodDefinition[]>([]);
   const [calendarConfig, setCalendarConfig] = useState<CalendarConfig>(DEFAULT_CALENDAR_CONFIG);
   const [closedDays, setClosedDays] = useState<CalendarClosedDay[]>([]);
   const [termClosedDays, setTermClosedDays] = useState<CalendarClosedDay[]>([]);
@@ -316,16 +318,18 @@ export default function CalendarPage() {
     if (showReloading) setIsReloading(true);
     try {
       setError(null);
-      const [overrideData, sessionData, courseData, configData] = await Promise.all([
+      const [overrideData, sessionData, courseData, configData, periodData] = await Promise.all([
         apiFetch<CalendarOverride[]>("calendar/overrides"),
         apiFetch<CourseSession[]>("calendar/sessions"),
         apiFetch<Course[]>("courses"),
         apiFetch<CalendarConfig>("calendar/config"),
+        apiFetch<PeriodDefinition[]>("periods"),
       ]);
       setOverrides(overrideData);
       setSessions(sessionData);
       setCourses(courseData);
       setCalendarConfig(configData);
+      setPeriods(periodData);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load calendar data");
     } finally {
@@ -348,6 +352,14 @@ export default function CalendarPage() {
     () => buildMonthData(viewMonth, calendarConfig.week_start),
     [viewMonth, calendarConfig.week_start],
   );
+
+  const periodNumbers = useMemo(() => {
+    const numbers = periods.map((item) => item.period_number).sort((a, b) => a - b);
+    if (numbers.length > 0) {
+      return numbers;
+    }
+    return [1, 2, 3, 4, 5];
+  }, [periods]);
 
   const loadClosedDays = async (startDate: string, endDate: string) => {
     try {
@@ -1109,7 +1121,7 @@ export default function CalendarPage() {
                   const inMonth = date.getMonth() === monthData.month;
                   const isToday = dateKey === todayKey;
                   const isSelected = dateKey === selectedDate;
-                  const periodRows = [1, 2, 3, 4, 5].map((period) => {
+                  const periodRows = periodNumbers.map((period) => {
                     const entries = daySessions.filter((session) => session.period_numbers.includes(period));
                     if (!entries.length) {
                       return "";
@@ -1149,8 +1161,8 @@ export default function CalendarPage() {
 
                       <div className="calendar-period-list">
                         {periodRows.map((value, idx) => (
-                          <div key={`${dateKey}-period-${idx + 1}`} className="calendar-period-row">
-                            <span className="mono calendar-period-label">{idx + 1}.</span>
+                          <div key={`${dateKey}-period-${periodNumbers[idx]}`} className="calendar-period-row">
+                            <span className="mono calendar-period-label">{periodNumbers[idx]}.</span>
                             <span className="calendar-period-value" title={value || ""}>
                               {value}
                             </span>
@@ -1296,7 +1308,7 @@ export default function CalendarPage() {
                 }
               >
                 <option value="">時限未指定</option>
-                {[1, 2, 3, 4, 5].map((period) => (
+                {periodNumbers.map((period) => (
                   <option key={`calendar-period-${period}`} value={period}>
                     {period}限
                   </option>
@@ -1646,7 +1658,7 @@ export default function CalendarPage() {
                   onChange={(e) => setSessionForm((prev) => ({ ...prev, period_number: e.target.value }))}
                 >
                   <option value="">時限未指定</option>
-                  {[1, 2, 3, 4, 5].map((period) => (
+                  {periodNumbers.map((period) => (
                     <option key={`session-period-${period}`} value={period}>
                       {period}限
                     </option>

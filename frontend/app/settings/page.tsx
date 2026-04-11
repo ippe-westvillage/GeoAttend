@@ -4,7 +4,7 @@ import { FormEvent, useEffect, useState } from "react";
 
 import { PageHeader } from "@/app/components/page-header";
 import { apiFetch, formatDateTime } from "@/lib/api";
-import { SystemSetting } from "@/lib/types";
+import { PeriodDefinition, SystemSetting } from "@/lib/types";
 
 interface PyiCloudStatus {
   provider: string;
@@ -16,9 +16,13 @@ interface PyiCloudStatus {
 
 export default function SettingsPage() {
   const [settings, setSettings] = useState<SystemSetting[]>([]);
+  const [periods, setPeriods] = useState<PeriodDefinition[]>([]);
   const [status, setStatus] = useState<PyiCloudStatus | null>(null);
   const [settingKey, setSettingKey] = useState("attendance_radius_m");
   const [settingValue, setSettingValue] = useState("50");
+  const [periodNumber, setPeriodNumber] = useState("6");
+  const [periodStartTime, setPeriodStartTime] = useState("09:00");
+  const [periodEndTime, setPeriodEndTime] = useState("10:30");
   const [appleId, setAppleId] = useState("");
   const [password, setPassword] = useState("");
   const [code, setCode] = useState("");
@@ -29,12 +33,14 @@ export default function SettingsPage() {
     if (showReloading) setIsReloading(true);
     try {
       setError(null);
-      const [settingData, statusData] = await Promise.all([
+      const [settingData, statusData, periodData] = await Promise.all([
         apiFetch<SystemSetting[]>("system-settings"),
         apiFetch<PyiCloudStatus>("pyicloud/status"),
+        apiFetch<PeriodDefinition[]>("periods"),
       ]);
       setSettings(settingData);
       setStatus(statusData);
+      setPeriods(periodData);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load settings");
     } finally {
@@ -45,6 +51,15 @@ export default function SettingsPage() {
   useEffect(() => {
     void load();
   }, []);
+
+  useEffect(() => {
+    if (!periods.length) {
+      setPeriodNumber("1");
+      return;
+    }
+    const nextNumber = Math.max(...periods.map((item) => item.period_number)) + 1;
+    setPeriodNumber(String(nextNumber));
+  }, [periods]);
 
   const upsertSetting = async (event: FormEvent) => {
     event.preventDefault();
@@ -89,6 +104,35 @@ export default function SettingsPage() {
     }
   };
 
+  const createPeriod = async (event: FormEvent) => {
+    event.preventDefault();
+    try {
+      setError(null);
+      await apiFetch("periods", {
+        method: "POST",
+        body: JSON.stringify({
+          period_number: Number(periodNumber),
+          start_time: periodStartTime,
+          end_time: periodEndTime,
+        }),
+      });
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to create period");
+    }
+  };
+
+  const deletePeriod = async (number: number) => {
+    if (!confirm(`時限 ${number} を削除しますか？`)) return;
+    try {
+      setError(null);
+      await apiFetch(`periods/${number}`, { method: "DELETE" });
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to delete period");
+    }
+  };
+
   return (
     <>
       <PageHeader title="System Settings" onReload={() => void load(true)} isReloading={isReloading} />
@@ -124,6 +168,65 @@ export default function SettingsPage() {
                 {!settings.length ? (
                   <tr>
                     <td colSpan={3}>設定が未登録です</td>
+                  </tr>
+                ) : null}
+              </tbody>
+            </table>
+          </div>
+
+          <h2 className="panel-title" style={{ marginTop: 14 }}>
+            Period Definitions
+          </h2>
+          <form onSubmit={createPeriod} className="toolbar">
+            <input
+              type="number"
+              min={1}
+              value={periodNumber}
+              onChange={(e) => setPeriodNumber(e.target.value)}
+              placeholder="period"
+            />
+            <input
+              type="time"
+              value={periodStartTime}
+              onChange={(e) => setPeriodStartTime(e.target.value)}
+              required
+            />
+            <input
+              type="time"
+              value={periodEndTime}
+              onChange={(e) => setPeriodEndTime(e.target.value)}
+              required
+            />
+            <button className="primary" type="submit">
+              追加
+            </button>
+          </form>
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Period</th>
+                  <th>Start</th>
+                  <th>End</th>
+                  <th />
+                </tr>
+              </thead>
+              <tbody>
+                {periods.map((period) => (
+                  <tr key={period.id}>
+                    <td className="mono">{period.period_number}</td>
+                    <td className="mono">{period.start_time}</td>
+                    <td className="mono">{period.end_time}</td>
+                    <td>
+                      <button className="warn" type="button" onClick={() => void deletePeriod(period.period_number)}>
+                        削除
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+                {!periods.length ? (
+                  <tr>
+                    <td colSpan={4}>時限が未設定です</td>
                   </tr>
                 ) : null}
               </tbody>

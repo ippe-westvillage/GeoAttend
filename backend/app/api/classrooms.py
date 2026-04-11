@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Depends, status
 from sqlalchemy.orm import Session
 
+from app.core.extensions import EXTENSION_KYOTO_SU, require_extension
 from app.core.security import basic_auth
 from app.db.session import get_db
 from app.schemas.campus_catalog import CampusCatalogRead
@@ -19,6 +20,7 @@ router = APIRouter(prefix="/classrooms", tags=["classrooms"], dependencies=[Depe
 
 @router.get("/catalog", response_model=CampusCatalogRead)
 def get_classroom_catalog(force_refresh: bool = False, db: Session = Depends(get_db)):
+    require_extension(EXTENSION_KYOTO_SU)
     service = ClassroomService(db)
     return service.get_catalog(force_refresh=force_refresh)
 
@@ -29,12 +31,14 @@ def update_building_coordinate(
     payload: BuildingCoordinateUpdate,
     db: Session = Depends(get_db),
 ):
+    require_extension(EXTENSION_KYOTO_SU)
     service = ClassroomService(db)
     return service.upsert_building_coordinate(building_name=building_name, payload=payload)
 
 
 @router.delete("/buildings/{building_name}/coordinates", response_model=BuildingCoordinateRead)
 def reset_building_coordinate(building_name: str, db: Session = Depends(get_db)):
+    require_extension(EXTENSION_KYOTO_SU)
     service = ClassroomService(db)
     return service.reset_building_coordinate(building_name=building_name)
 

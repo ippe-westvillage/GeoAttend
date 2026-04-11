@@ -15,3 +15,7 @@ class PeriodDefinitionRead(ORMModel):
 class PeriodDefinitionUpdate(BaseModel):
     start_time: time
     end_time: time
+
+
+class PeriodDefinitionCreate(PeriodDefinitionUpdate):
+    period_number: int
