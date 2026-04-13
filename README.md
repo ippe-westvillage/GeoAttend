@@ -120,4 +120,9 @@ npm run build
 ## 7. 補足
 
 - デフォルト時限は初回に 1-5 限が seed されますが、運用に合わせて編集可能です。
-- `.next` 配下が root 所有になる環境では、フロントビルド前に所有権調整が必要な場合があります。
+- `frontend` は `.next` をコンテナ専用ボリューム (`frontend_next`) に分離しているため、`Cannot find module './xxx.js'` のような壊れたチャンク参照を回避できます。
+- 過去の起動で `frontend/.next` が root 所有になっている場合は、初回のみ以下で掃除してください。
+
+```bash
+docker run --rm -v "$(pwd)/frontend:/app" alpine sh -lc "rm -rf /app/.next"
+```
