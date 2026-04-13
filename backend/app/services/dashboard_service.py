@@ -138,8 +138,7 @@ class DashboardService:
             [
                 judgement
                 for judgement in judgements
-                if judgement.final_status is None
-                and judgement.auto_status in (AttendanceStatus.GPS_FAILED, AttendanceStatus.NEEDS_REVIEW)
+                if judgement.attend_status in (AttendanceStatus.GPS_FAILED, AttendanceStatus.NEEDS_REVIEW)
             ]
         )
 

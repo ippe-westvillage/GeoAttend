@@ -30,3 +30,7 @@ class AttendanceJudgement(TimestampMixin, Base):
         back_populates="attendance_judgement",
         cascade="all, delete-orphan",
     )
+
+    @property
+    def attend_status(self) -> AttendanceStatus:
+        return self.final_status or self.auto_status

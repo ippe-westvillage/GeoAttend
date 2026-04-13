@@ -23,6 +23,7 @@ class AttendanceJudgementRead(ORMModel):
     course_session_id: int
     auto_status: AttendanceStatus
     final_status: AttendanceStatus | None
+    attend_status: AttendanceStatus
     nearest_distance_m: float | None
     reason_text: str
     decided_by: str | None
@@ -34,7 +35,8 @@ class AttendanceJudgementRead(ORMModel):
 
 
 class ManualFinalizeRequest(BaseModel):
-    final_status: AttendanceStatus
+    attend_status: AttendanceStatus | None = None
+    final_status: AttendanceStatus | None = None
     operator_name: str | None = None
     reason: str | None = None
 

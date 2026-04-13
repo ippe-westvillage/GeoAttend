@@ -3,8 +3,11 @@
 import { FormEvent, useEffect, useMemo, useState } from "react";
 
 import { PageHeader } from "@/app/components/page-header";
+import { isAbsentStatus, isPresentLikeStatus, isPresentStatus } from "@/lib/attendance";
 import { apiFetch, weekdayLabel } from "@/lib/api";
 import {
+  AttendanceJudgement,
+  AttendanceStatus,
   CalendarClassTerm,
   CalendarClosedDay,
   CalendarConfig,
@@ -56,6 +59,7 @@ type CalendarDisplaySession = {
   is_intensive: boolean;
   intensive_group_code: string | null;
   status_note: string | null;
+  attend_status: AttendanceStatus | null;
 };
 
 type SemesterProjectionRange = {
@@ -282,6 +286,19 @@ function buildMonthData(viewMonth: Date, weekStart: WeekStart) {
   };
 }
 
+function attendanceLabel(status?: AttendanceStatus | null): string {
+  if (!status) return "未判定";
+  if (isPresentStatus(status)) return "出席";
+  if (isAbsentStatus(status)) return "欠席";
+  return status;
+}
+
+function attendanceClassName(status?: AttendanceStatus | null): string {
+  if (isPresentStatus(status)) return "calendar-attend-present";
+  if (isAbsentStatus(status)) return "calendar-attend-absent";
+  return "";
+}
+
 const OVERRIDE_EMPTY = {
   target_date: dateKeyFromDate(new Date()),
   actual_weekday: new Date().getDay() === 0 ? 6 : new Date().getDay() - 1,
@@ -299,6 +316,7 @@ export default function CalendarPage() {
   const [overrides, setOverrides] = useState<CalendarOverride[]>([]);
   const [sessions, setSessions] = useState<CourseSession[]>([]);
   const [courses, setCourses] = useState<Course[]>([]);
+  const [judgements, setJudgements] = useState<AttendanceJudgement[]>([]);
   const [periods, setPeriods] = useState<PeriodDefinition[]>([]);
   const [calendarConfig, setCalendarConfig] = useState<CalendarConfig>(DEFAULT_CALENDAR_CONFIG);
   const [closedDays, setClosedDays] = useState<CalendarClosedDay[]>([]);
@@ -318,16 +336,18 @@ export default function CalendarPage() {
     if (showReloading) setIsReloading(true);
     try {
       setError(null);
-      const [overrideData, sessionData, courseData, configData, periodData] = await Promise.all([
+      const [overrideData, sessionData, courseData, judgementData, configData, periodData] = await Promise.all([
         apiFetch<CalendarOverride[]>("calendar/overrides"),
         apiFetch<CourseSession[]>("calendar/sessions"),
         apiFetch<Course[]>("courses"),
+        apiFetch<AttendanceJudgement[]>("attendance/judgements"),
         apiFetch<CalendarConfig>("calendar/config"),
         apiFetch<PeriodDefinition[]>("periods"),
       ]);
       setOverrides(overrideData);
       setSessions(sessionData);
       setCourses(courseData);
+      setJudgements(judgementData);
       setCalendarConfig(configData);
       setPeriods(periodData);
     } catch (err) {
@@ -677,6 +697,14 @@ export default function CalendarPage() {
 
   const courseName = (courseId: number) => coursesById.get(courseId)?.course_name || `#${courseId}`;
 
+  const judgementBySessionId = useMemo(() => {
+    const map = new Map<number, AttendanceJudgement>();
+    for (const judgement of judgements) {
+      map.set(judgement.course_session_id, judgement);
+    }
+    return map;
+  }, [judgements]);
+
   const explicitSessionsByDate = useMemo(() => {
     const map = new Map<string, CourseSession[]>();
     for (const session of sessions) {
@@ -860,6 +888,7 @@ export default function CalendarPage() {
           const fallbackPeriods = course ? coursePeriodNumbers(course) : [];
 
           grouped.forEach((session, index) => {
+            const judgement = judgementBySessionId.get(session.id);
             const periodNumbers = session.period_number
               ? [session.period_number]
               : grouped.length <= 1
@@ -883,6 +912,7 @@ export default function CalendarPage() {
               is_intensive: session.is_intensive,
               intensive_group_code: session.intensive_group_code || null,
               status_note: session.status_note || null,
+              attend_status: judgement?.attend_status || null,
             });
           });
         }
@@ -915,6 +945,7 @@ export default function CalendarPage() {
               is_intensive: false,
               intensive_group_code: null,
               status_note: course.is_all_ondemand ? "ALL_ONDEMAND" : null,
+              attend_status: null,
             });
           }
         }
@@ -941,11 +972,27 @@ export default function CalendarPage() {
     courses,
     coursesById,
     projectedSessionNumbersByDateCourse,
+    judgementBySessionId,
   ]);
 
   const selectedSessions = calendarSessionsByDate.get(selectedDate) || [];
   const selectedOverride = overridesByDate.get(selectedDate);
   const selectedClosedDayList = closedDaysByDate.get(selectedDate) || [];
+
+  const attendanceStatsByCourse = useMemo(() => {
+    const map = new Map<number, { held_count: number; attended_count: number }>();
+    for (const session of sessions) {
+      if (!session.session_date || session.session_date > selectedDate) continue;
+      const current = map.get(session.course_id) || { held_count: 0, attended_count: 0 };
+      current.held_count += 1;
+      const judgement = judgementBySessionId.get(session.id);
+      if (isPresentLikeStatus(judgement?.attend_status)) {
+        current.attended_count += 1;
+      }
+      map.set(session.course_id, current);
+    }
+    return map;
+  }, [sessions, selectedDate, judgementBySessionId]);
 
   const attendanceValidationByCourse = useMemo(() => {
     return courses.map((course) => {
@@ -1123,12 +1170,11 @@ export default function CalendarPage() {
                   const isSelected = dateKey === selectedDate;
                   const periodRows = periodNumbers.map((period) => {
                     const entries = daySessions.filter((session) => session.period_numbers.includes(period));
-                    if (!entries.length) {
-                      return "";
-                    }
-                    return entries
-                      .map((session) => `${session.session_number ?? "-"}-${courseName(session.course_id)}`)
-                      .join(" / ");
+                    return entries.map((session) => ({
+                      key: session.key,
+                      label: `${session.session_number ?? "-"}-${courseName(session.course_id)}`,
+                      attendStatus: session.attend_status,
+                    }));
                   });
 
                   return (
@@ -1160,11 +1206,19 @@ export default function CalendarPage() {
                       {dayClosed ? <div className="calendar-closed-chip">休校: {dayClosed.label}</div> : null}
 
                       <div className="calendar-period-list">
-                        {periodRows.map((value, idx) => (
+                        {periodRows.map((entries, idx) => (
                           <div key={`${dateKey}-period-${periodNumbers[idx]}`} className="calendar-period-row">
                             <span className="mono calendar-period-label">{periodNumbers[idx]}.</span>
-                            <span className="calendar-period-value" title={value || ""}>
-                              {value}
+                            <span
+                              className="calendar-period-value"
+                              title={entries.map((item) => item.label).join(" / ") || ""}
+                            >
+                              {entries.map((item, itemIndex) => (
+                                <span key={item.key} className={attendanceClassName(item.attendStatus)}>
+                                  {itemIndex > 0 ? " / " : ""}
+                                  {item.label}
+                                </span>
+                              ))}
                             </span>
                           </div>
                         ))}
@@ -1233,17 +1287,28 @@ export default function CalendarPage() {
                     <th>Course</th>
                     <th>No</th>
                     <th>Period</th>
+                    <th>Attend</th>
+                    <th>実施/出席</th>
                     <th>Flags</th>
                     <th>Ops</th>
                   </tr>
                 </thead>
                 <tbody>
                   {selectedSessions.map((session) => {
+                    const stats = attendanceStatsByCourse.get(session.course_id);
                     return (
                       <tr key={session.key}>
                         <td>{courseName(session.course_id)}</td>
                         <td className="mono">{session.session_number ?? "-"}</td>
                         <td className="mono">{session.period_label}</td>
+                        <td>
+                          <span className={attendanceClassName(session.attend_status)}>
+                            {attendanceLabel(session.attend_status)}
+                          </span>
+                        </td>
+                        <td className="mono">
+                          {stats ? `${stats.held_count} / ${stats.attended_count}` : "0 / 0"}
+                        </td>
                         <td>
                           {session.is_ondemand ? (session.source === "course" ? "ALL_OD " : "OD ") : ""}
                           {session.is_intensive ? `INT(${session.intensive_group_code || "-"})` : ""}
@@ -1262,7 +1327,7 @@ export default function CalendarPage() {
                   })}
                   {!selectedSessions.length ? (
                     <tr>
-                      <td colSpan={5}>この日は授業がありません</td>
+                      <td colSpan={7}>この日は授業がありません</td>
                     </tr>
                   ) : null}
                 </tbody>

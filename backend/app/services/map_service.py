@@ -80,6 +80,7 @@ class MapService:
             "judgement": {
                 "auto_status": judgement.auto_status.value if judgement else None,
                 "final_status": judgement.final_status.value if judgement and judgement.final_status else None,
+                "attend_status": judgement.attend_status.value if judgement else None,
                 "reason_text": judgement.reason_text if judgement else None,
             },
         }

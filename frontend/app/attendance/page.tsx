@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 
 import { PageHeader } from "@/app/components/page-header";
 import { StatusChip } from "@/app/components/status-chip";
+import { isAbsentStatus } from "@/lib/attendance";
 import { apiFetch, formatDateTime } from "@/lib/api";
 import {
   AttendanceJudgement,
@@ -15,15 +16,9 @@ import {
 } from "@/lib/types";
 import { WeekRange, buildWeekRange, buildWeeklySessionRows } from "@/lib/weekly-sessions";
 
-const FINAL_CANDIDATES: AttendanceStatus[] = [
-  "present",
-  "absent",
-  "manual_override_present",
-  "manual_override_absent",
-  "gps_failed",
-  "not_applicable",
-  "ondemand",
-  "all_ondemand",
+const ATTEND_CORRECTION_CANDIDATES: Array<{ value: AttendanceStatus; label: string }> = [
+  { value: "manual_override_present", label: "出席" },
+  { value: "manual_override_absent", label: "欠席" },
 ];
 
 type AttendanceDisplayRow = {
@@ -51,7 +46,9 @@ export default function AttendancePage() {
   const [dateFilter, setDateFilter] = useState(new Date().toISOString().slice(0, 10));
   const [rows, setRows] = useState<AttendanceDisplayRow[]>([]);
   const [selectedRowKey, setSelectedRowKey] = useState<string | null>(null);
-  const [finalStatus, setFinalStatus] = useState<AttendanceStatus>("manual_override_present");
+  const [attendCorrectionStatus, setAttendCorrectionStatus] = useState<AttendanceStatus>(
+    "manual_override_present",
+  );
   const [reason, setReason] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [isReloading, setIsReloading] = useState(false);
@@ -120,12 +117,12 @@ export default function AttendancePage() {
   const selectedJudgement = selectedRow?.judgement || null;
 
   useEffect(() => {
-    if (selectedJudgement?.final_status) {
-      setFinalStatus(selectedJudgement.final_status);
+    if (isAbsentStatus(selectedJudgement?.attend_status)) {
+      setAttendCorrectionStatus("manual_override_absent");
       return;
     }
-    setFinalStatus("manual_override_present");
-  }, [selectedJudgement?.id, selectedJudgement?.final_status]);
+    setAttendCorrectionStatus("manual_override_present");
+  }, [selectedJudgement?.id, selectedJudgement?.attend_status]);
 
   const runCheck = async () => {
     try {
@@ -137,21 +134,21 @@ export default function AttendancePage() {
     }
   };
 
-  const finalize = async () => {
+  const updateAttend = async () => {
     if (!selectedJudgement) return;
     try {
       setError(null);
       await apiFetch(`attendance/judgements/${selectedJudgement.id}/finalize`, {
         method: "POST",
         body: JSON.stringify({
-          final_status: finalStatus,
+          attend_status: attendCorrectionStatus,
           reason,
         }),
       });
       setReason("");
       await load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to finalize judgement");
+      setError(err instanceof Error ? err.message : "Failed to update attend judgement");
     }
   };
 
@@ -181,8 +178,7 @@ export default function AttendancePage() {
                   <th>Session</th>
                   <th>No</th>
                   <th>Period</th>
-                  <th>Auto</th>
-                  <th>Final</th>
+                  <th>Attend</th>
                   <th>Nearest(m)</th>
                   <th>Reason</th>
                 </tr>
@@ -202,14 +198,7 @@ export default function AttendancePage() {
                     <td className="mono">{row.periodLabel}</td>
                     <td>
                       {row.judgement ? (
-                        <StatusChip status={row.judgement.auto_status} />
-                      ) : (
-                        <span className="timestamp">判定未定</span>
-                      )}
-                    </td>
-                    <td>
-                      {row.judgement?.final_status ? (
-                        <StatusChip status={row.judgement.final_status} />
+                        <StatusChip status={row.judgement.attend_status} />
                       ) : (
                         <span className="timestamp">判定未定</span>
                       )}
@@ -224,7 +213,7 @@ export default function AttendancePage() {
                 ))}
                 {!rows.length ? (
                   <tr>
-                    <td colSpan={9}>対象週の判定データなし</td>
+                    <td colSpan={8}>対象週の判定データなし</td>
                   </tr>
                 ) : null}
               </tbody>
@@ -278,23 +267,19 @@ export default function AttendancePage() {
                       <td>{selectedRow.courseName}</td>
                     </tr>
                     <tr>
-                      <th>Auto</th>
+                      <th>Attend</th>
+                      <td>
+                        <StatusChip status={selectedJudgement.attend_status} />
+                      </td>
+                    </tr>
+                    <tr>
+                      <th>Auto (参考)</th>
                       <td>
                         <StatusChip status={selectedJudgement.auto_status} />
                       </td>
                     </tr>
                     <tr>
-                      <th>Final</th>
-                      <td>
-                        {selectedJudgement.final_status ? (
-                          <StatusChip status={selectedJudgement.final_status} />
-                        ) : (
-                          <span className="timestamp">判定未定</span>
-                        )}
-                      </td>
-                    </tr>
-                    <tr>
-                      <th>Decided</th>
+                      <th>Updated</th>
                       <td className="mono">{formatDateTime(selectedJudgement.decided_at)}</td>
                     </tr>
                     <tr>
@@ -306,10 +291,13 @@ export default function AttendancePage() {
               </div>
 
               <div className="toolbar" style={{ marginTop: 10 }}>
-                <select value={finalStatus} onChange={(e) => setFinalStatus(e.target.value as AttendanceStatus)}>
-                  {FINAL_CANDIDATES.map((status) => (
-                    <option key={status} value={status}>
-                      {status}
+                <select
+                  value={attendCorrectionStatus}
+                  onChange={(e) => setAttendCorrectionStatus(e.target.value as AttendanceStatus)}
+                >
+                  {ATTEND_CORRECTION_CANDIDATES.map((item) => (
+                    <option key={item.value} value={item.value}>
+                      {item.label}
                     </option>
                   ))}
                 </select>
@@ -319,8 +307,8 @@ export default function AttendancePage() {
                   onChange={(e) => setReason(e.target.value)}
                   style={{ flex: 1 }}
                 />
-                <button className="primary" onClick={() => void finalize()}>
-                  手動確定
+                <button className="primary" onClick={() => void updateAttend()}>
+                  出席/欠席を修正
                 </button>
               </div>
 

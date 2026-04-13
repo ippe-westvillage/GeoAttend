@@ -1,14 +1,12 @@
 import { AttendanceStatus } from "@/lib/types";
-
-const PRESENT_SET: AttendanceStatus[] = ["present", "manual_override_present", "ondemand", "all_ondemand"];
-const ABSENT_SET: AttendanceStatus[] = ["absent", "manual_override_absent"];
+import { isAbsentStatus, isPresentStatus } from "@/lib/attendance";
 
 export function StatusChip({ status }: { status?: AttendanceStatus | null }) {
   if (!status) return <span className="badge">-</span>;
 
-  const className = PRESENT_SET.includes(status)
+  const className = isPresentStatus(status)
     ? "badge present"
-    : ABSENT_SET.includes(status)
+    : isAbsentStatus(status)
       ? "badge absent"
       : "badge warn";
 

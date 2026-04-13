@@ -30,6 +30,27 @@ class AttendanceService:
         self.location_repo = LocationCheckRepository(db)
         self.attendance_repo = AttendanceRepository(db)
 
+    @staticmethod
+    def _is_manual_override(status_value: AttendanceStatus | None) -> bool:
+        return status_value in (
+            AttendanceStatus.MANUAL_OVERRIDE_PRESENT,
+            AttendanceStatus.MANUAL_OVERRIDE_ABSENT,
+        )
+
+    def _apply_auto_decision(
+        self,
+        judgement: AttendanceJudgement,
+        status_value: AttendanceStatus,
+        reason_text: str,
+        nearest_distance_m: float | None,
+    ) -> AttendanceJudgement:
+        judgement.auto_status = status_value
+        judgement.reason_text = reason_text
+        judgement.nearest_distance_m = nearest_distance_m
+        if not self._is_manual_override(judgement.final_status):
+            judgement.final_status = status_value
+        return self.attendance_repo.upsert_judgement(judgement)
+
     def run_periodic_check(self, now: datetime | None = None) -> list[AttendanceJudgement]:
         target_now = now or now_in_tz(self.settings.timezone)
         target_sessions = self.resolver.resolve_target_sessions(target_now)
@@ -49,7 +70,7 @@ class AttendanceService:
         judgement = AttendanceJudgement(
             course_session_id=course_session.id,
             auto_status=AttendanceStatus.NEEDS_REVIEW,
-            final_status=None,
+            final_status=AttendanceStatus.NEEDS_REVIEW,
             nearest_distance_m=None,
             reason_text="No checks yet",
             decided_by=None,
@@ -64,10 +85,12 @@ class AttendanceService:
         status_value: AttendanceStatus,
     ) -> AttendanceJudgement:
         judgement = self._get_or_create_judgement(course_session)
-        judgement.auto_status = status_value
-        judgement.reason_text = reason
-        judgement.nearest_distance_m = None
-        return self.attendance_repo.upsert_judgement(judgement)
+        return self._apply_auto_decision(
+            judgement=judgement,
+            status_value=status_value,
+            reason_text=reason,
+            nearest_distance_m=None,
+        )
 
     def process_course_session(
         self,
@@ -157,10 +180,12 @@ class AttendanceService:
             )
 
         auto_status, auto_reason, nearest = self.derive_auto_status(course_session, refreshed)
-        refreshed.auto_status = auto_status
-        refreshed.reason_text = auto_reason
-        refreshed.nearest_distance_m = nearest
-        return self.attendance_repo.upsert_judgement(refreshed)
+        return self._apply_auto_decision(
+            judgement=refreshed,
+            status_value=auto_status,
+            reason_text=auto_reason,
+            nearest_distance_m=nearest,
+        )
 
     def derive_auto_status(
         self,
@@ -219,7 +244,7 @@ class AttendanceService:
     def finalize(
         self,
         judgement_id: int,
-        final_status: AttendanceStatus,
+        attend_status: AttendanceStatus,
         operator_name: str,
         reason: str | None,
     ) -> AttendanceJudgement:
@@ -229,7 +254,7 @@ class AttendanceService:
 
         return self.attendance_repo.finalize(
             judgement=judgement,
-            status=final_status,
+            status=attend_status,
             operator=operator_name,
             reason=reason,
         )

@@ -147,6 +147,7 @@ export interface AttendanceJudgement {
   course_session_id: number;
   auto_status: AttendanceStatus;
   final_status?: AttendanceStatus | null;
+  attend_status: AttendanceStatus;
   nearest_distance_m?: number | null;
   reason_text: string;
   decided_by?: string | null;

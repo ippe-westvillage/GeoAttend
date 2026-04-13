@@ -66,7 +66,7 @@ def build_session_map_html(
                 html=(
                     "<div style='font-size:12px; font-family:monospace; background:#fff;"
                     "border:1px solid #111; padding:4px;'>"
-                    f"auto={judgement.auto_status.value} / final={judgement.final_status.value if judgement.final_status else 'none'}"
+                    f"auto={judgement.auto_status.value} / attend={judgement.attend_status.value}"
                     "</div>"
                 )
             ),

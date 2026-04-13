@@ -1,6 +1,6 @@
 from datetime import date
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
@@ -31,9 +31,15 @@ def finalize_judgement(
     settings = get_settings()
     service = AttendanceService(db)
     operator = payload.operator_name or settings.operator_name
+    attend_status = payload.attend_status or payload.final_status
+    if attend_status is None:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="attend_status is required",
+        )
     return service.finalize(
         judgement_id=judgement_id,
-        final_status=payload.final_status,
+        attend_status=attend_status,
         operator_name=operator,
         reason=payload.reason,
     )
