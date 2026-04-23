@@ -14,6 +14,7 @@ class AttendanceStatus(StrEnum):
     GPS_FAILED = "gps_failed"
     MANUAL_OVERRIDE_PRESENT = "manual_override_present"
     MANUAL_OVERRIDE_ABSENT = "manual_override_absent"
+    MANUAL_OVERRIDE_ONDEMAND = "manual_override_ondemand"
     NOT_APPLICABLE = "not_applicable"
     NEEDS_REVIEW = "needs_review"
 

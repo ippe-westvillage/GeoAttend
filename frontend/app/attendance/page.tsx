@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 
 import { PageHeader } from "@/app/components/page-header";
 import { StatusChip } from "@/app/components/status-chip";
-import { isAbsentStatus } from "@/lib/attendance";
+import { isAbsentStatus, isOndemandStatus } from "@/lib/attendance";
 import { apiFetch, formatDateTime } from "@/lib/api";
 import {
   AttendanceJudgement,
@@ -19,6 +19,7 @@ import { WeekRange, buildWeekRange, buildWeeklySessionRows } from "@/lib/weekly-
 const ATTEND_CORRECTION_CANDIDATES: Array<{ value: AttendanceStatus; label: string }> = [
   { value: "manual_override_present", label: "出席" },
   { value: "manual_override_absent", label: "欠席" },
+  { value: "manual_override_ondemand", label: "オンデマンド受講" },
 ];
 
 type AttendanceDisplayRow = {
@@ -119,6 +120,10 @@ export default function AttendancePage() {
   useEffect(() => {
     if (isAbsentStatus(selectedJudgement?.attend_status)) {
       setAttendCorrectionStatus("manual_override_absent");
+      return;
+    }
+    if (isOndemandStatus(selectedJudgement?.attend_status)) {
+      setAttendCorrectionStatus("manual_override_ondemand");
       return;
     }
     setAttendCorrectionStatus("manual_override_present");

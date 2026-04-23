@@ -8,6 +8,7 @@ export type AttendanceStatus =
   | "gps_failed"
   | "manual_override_present"
   | "manual_override_absent"
+  | "manual_override_ondemand"
   | "not_applicable"
   | "needs_review";
 

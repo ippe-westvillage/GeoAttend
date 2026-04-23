@@ -19,40 +19,40 @@ depends_on: str | Sequence[str] | None = None
 
 
 attendance_status = postgresql.ENUM(
-    "present",
-    "absent",
-    "ondemand",
-    "all_ondemand",
-    "gps_failed",
-    "manual_override_present",
-    "manual_override_absent",
-    "not_applicable",
-    "needs_review",
+    "PRESENT",
+    "ABSENT",
+    "ONDEMAND",
+    "ALL_ONDEMAND",
+    "GPS_FAILED",
+    "MANUAL_OVERRIDE_PRESENT",
+    "MANUAL_OVERRIDE_ABSENT",
+    "NOT_APPLICABLE",
+    "NEEDS_REVIEW",
     name="attendancestatus",
     create_type=False,
 )
 
 location_source_status = postgresql.ENUM(
-    "success",
-    "gps_failed",
-    "auth_failed",
-    "session_expired",
-    "device_not_found",
-    "payload_missing",
+    "SUCCESS",
+    "GPS_FAILED",
+    "AUTH_FAILED",
+    "SESSION_EXPIRED",
+    "DEVICE_NOT_FOUND",
+    "PAYLOAD_MISSING",
     name="locationsourcestatus",
     create_type=False,
 )
 
 point_status = postgresql.ENUM(
-    "within_radius",
-    "outside_radius",
-    "gps_failed",
-    "not_applicable",
+    "WITHIN_RADIUS",
+    "OUTSIDE_RADIUS",
+    "GPS_FAILED",
+    "NOT_APPLICABLE",
     name="pointstatus",
     create_type=False,
 )
 
-semester_enum = postgresql.ENUM("spring", "fall", name="semesterenum", create_type=False)
+semester_enum = postgresql.ENUM("SPRING", "FALL", name="semesterenum", create_type=False)
 
 
 def upgrade() -> None:

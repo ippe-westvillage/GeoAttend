@@ -348,6 +348,11 @@ a {
   font-weight: 600;
 }
 
+.calendar-attend-ondemand {
+  color: #2b8a3e;
+  font-weight: 600;
+}
+
 .calendar-attend-absent {
   color: #b42318;
   font-weight: 600;
@@ -509,6 +514,11 @@ th {
 }
 
 .badge.present {
+  border-color: #1d4ed8;
+  color: #1d4ed8;
+}
+
+.badge.ondemand {
   border-color: #2b8a3e;
   color: #2b8a3e;
 }

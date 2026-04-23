@@ -35,6 +35,7 @@ class AttendanceService:
         return status_value in (
             AttendanceStatus.MANUAL_OVERRIDE_PRESENT,
             AttendanceStatus.MANUAL_OVERRIDE_ABSENT,
+            AttendanceStatus.MANUAL_OVERRIDE_ONDEMAND,
         )
 
     def _apply_auto_decision(

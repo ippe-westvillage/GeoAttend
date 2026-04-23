@@ -3,7 +3,13 @@
 import { FormEvent, useEffect, useMemo, useState } from "react";
 
 import { PageHeader } from "@/app/components/page-header";
-import { isAbsentStatus, isPresentLikeStatus, isPresentStatus } from "@/lib/attendance";
+import {
+  attendanceStatusLabel,
+  isAbsentStatus,
+  isOndemandStatus,
+  isPresentLikeStatus,
+  isPresentStatus,
+} from "@/lib/attendance";
 import { apiFetch, weekdayLabel } from "@/lib/api";
 import {
   AttendanceJudgement,
@@ -74,6 +80,11 @@ const WEEK_LABELS: Record<WeekStart, string[]> = {
   monday: ["月", "火", "水", "木", "金", "土", "日"],
 };
 const EXPECTED_ATTENDANCE_SESSIONS = 14;
+const CALENDAR_ATTENDANCE_CANDIDATES: Array<{ value: AttendanceStatus; label: string }> = [
+  { value: "manual_override_present", label: "出席" },
+  { value: "manual_override_absent", label: "欠席" },
+  { value: "manual_override_ondemand", label: "オンデマンド受講" },
+];
 
 const DEFAULT_CALENDAR_CONFIG: CalendarConfig = {
   week_start: "sunday",
@@ -288,15 +299,20 @@ function buildMonthData(viewMonth: Date, weekStart: WeekStart) {
 
 function attendanceLabel(status?: AttendanceStatus | null): string {
   if (!status) return "未判定";
-  if (isPresentStatus(status)) return "出席";
-  if (isAbsentStatus(status)) return "欠席";
-  return status;
+  return attendanceStatusLabel(status);
 }
 
 function attendanceClassName(status?: AttendanceStatus | null): string {
   if (isPresentStatus(status)) return "calendar-attend-present";
+  if (isOndemandStatus(status)) return "calendar-attend-ondemand";
   if (isAbsentStatus(status)) return "calendar-attend-absent";
   return "";
+}
+
+function normalizeManualAttendanceStatus(status?: AttendanceStatus | null): AttendanceStatus {
+  if (isAbsentStatus(status)) return "manual_override_absent";
+  if (isOndemandStatus(status)) return "manual_override_ondemand";
+  return "manual_override_present";
 }
 
 const OVERRIDE_EMPTY = {
@@ -331,6 +347,8 @@ export default function CalendarPage() {
 
   const [error, setError] = useState<string | null>(null);
   const [isReloading, setIsReloading] = useState(false);
+  const [calendarAttendDrafts, setCalendarAttendDrafts] = useState<Record<string, AttendanceStatus>>({});
+  const [savingAttendanceKey, setSavingAttendanceKey] = useState<string | null>(null);
 
   const load = async (showReloading = false) => {
     if (showReloading) setIsReloading(true);
@@ -979,6 +997,35 @@ export default function CalendarPage() {
   const selectedOverride = overridesByDate.get(selectedDate);
   const selectedClosedDayList = closedDaysByDate.get(selectedDate) || [];
 
+  const draftAttendanceStatus = (session: CalendarDisplaySession): AttendanceStatus =>
+    calendarAttendDrafts[session.key] || normalizeManualAttendanceStatus(session.attend_status);
+
+  const updateSessionAttendance = async (session: CalendarDisplaySession) => {
+    if (session.source !== "session" || session.session_id === null) return;
+
+    const judgement = judgementBySessionId.get(session.session_id);
+    if (!judgement) {
+      setError("出席判定が作成されていない授業回にはまだ設定できません");
+      return;
+    }
+
+    try {
+      setError(null);
+      setSavingAttendanceKey(session.key);
+      await apiFetch(`attendance/judgements/${judgement.id}/finalize`, {
+        method: "POST",
+        body: JSON.stringify({
+          attend_status: draftAttendanceStatus(session),
+        }),
+      });
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to update attendance");
+    } finally {
+      setSavingAttendanceKey(null);
+    }
+  };
+
   const attendanceStatsByCourse = useMemo(() => {
     const map = new Map<number, { held_count: number; attended_count: number }>();
     for (const session of sessions) {
@@ -1296,6 +1343,10 @@ export default function CalendarPage() {
                 <tbody>
                   {selectedSessions.map((session) => {
                     const stats = attendanceStatsByCourse.get(session.course_id);
+                    const judgement =
+                      session.source === "session" && session.session_id !== null
+                        ? judgementBySessionId.get(session.session_id)
+                        : null;
                     return (
                       <tr key={session.key}>
                         <td>{courseName(session.course_id)}</td>
@@ -1315,9 +1366,39 @@ export default function CalendarPage() {
                         </td>
                         <td>
                           {session.source === "session" && session.session_id !== null ? (
-                            <button className="warn" onClick={() => void deleteSession(session.session_id!)}>
-                              削除
-                            </button>
+                            <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                              {judgement ? (
+                                <>
+                                  <select
+                                    value={draftAttendanceStatus(session)}
+                                    onChange={(e) =>
+                                      setCalendarAttendDrafts((prev) => ({
+                                        ...prev,
+                                        [session.key]: e.target.value as AttendanceStatus,
+                                      }))
+                                    }
+                                  >
+                                    {CALENDAR_ATTENDANCE_CANDIDATES.map((item) => (
+                                      <option key={item.value} value={item.value}>
+                                        {item.label}
+                                      </option>
+                                    ))}
+                                  </select>
+                                  <button
+                                    className="primary"
+                                    onClick={() => void updateSessionAttendance(session)}
+                                    disabled={savingAttendanceKey === session.key}
+                                  >
+                                    保存
+                                  </button>
+                                </>
+                              ) : (
+                                <span className="timestamp">判定作成後に設定可</span>
+                              )}
+                              <button className="warn" onClick={() => void deleteSession(session.session_id!)}>
+                                削除
+                              </button>
+                            </div>
                           ) : (
                             <span className="timestamp">自動表示</span>
                           )}
